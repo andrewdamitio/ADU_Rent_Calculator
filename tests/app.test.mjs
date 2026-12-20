@@ -1104,6 +1104,17 @@ describe("internal rate of return", () => {
 });
 
 describe("review fixes", () => {
+  test("insurance marks and notes carry the regulators' figures", async () => {
+    const p = await load("?customRent=2400"), t = p.text();
+    assert.match(t, /HI \/ ORCA \/ WANatl avgCO \/ NEOK \/ TX \/ FLLASouth FL/);
+    assert.match(t, /Insurance growth.*FlatInflationNatl 5-yr avgCA filings2023 jump/);
+    const mark = [...p.doc.querySelectorAll("span[title='Set to Natl avg']")].find(e => /^Insurance \(/.test(e.closest("fieldset").textContent));
+    mark.click(); await wait(60);
+    assert.equal(p.saved().insurance, 0.67);
+    assert.match(p.text(), /0\.67% of cost/);
+    await p.click("Sources & data provenance");
+    assert.match(p.text(), /National Association of Insurance Commissioners.*Bureau of Labor Statistics.*Florida Office of Insurance Regulation.*California FAIR Plan/);
+  });
   test("rent references come from HUD's 2027 figures, and stand in for a blank rent on STR projects", async () => {
     const t = (await load("?customRent=2400")).text(), c = (await load("?customRent=2400&view=consumer")).text();
     assert.match(t, /about \$1,470\/mo U\.S\. average, \$1,050–\$3,000\/mo across major metros/);
