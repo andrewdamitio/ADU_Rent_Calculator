@@ -146,8 +146,8 @@ describe("one simulation, consistent numbers", () => {
   });
   test("internal Return matches the consumer total return", async () => {
     const cons = (await load("?customRent=2600&cashDown=20&view=consumer")).text().match(/Total return.{0,600}?([+−]\$[\d.]+[kM])/)[1];
-    const intl = (await load("?customRent=2600&cashDown=20")).text().match(/Return\?([+-]\$[\d.]+k)/)[1];
-    assert.equal(cons.replace("−", "-"), intl);
+    const intl = (await load("?customRent=2600&cashDown=20")).text().match(/Return\?([+−]\$[\d.]+k)/)[1];
+    assert.equal(cons, intl);
   });
   test("%/yr on the 20-year hero is a compound rate", async () => {
     const t = (await load("?customRent=3000&view=consumer")).text();
@@ -324,7 +324,7 @@ describe("financing comparison", () => {
     const pay = f.rows["Monthly payment"].map(v => money(v));
     assert.ok(pay[2] < pay[0], "the 20-year HELOC has a lower payment than the 10-year setup");
     assert.equal(f.rows["Monthly payment"][3], "No loan");
-    assert.equal(f.t.querySelectorAll("td[style*='font-weight: 700']").length, 7, "one best value per row");
+    assert.equal(f.t.querySelectorAll("td[style*='font-weight: 700']").length, 8, "one best value per row");
     const c = await load("?customRent=2600&cashDown=20&cmpOn=1&view=consumer");
     assert.ok(table(c.doc.querySelector(".screen-only")), "Summary card");
     assert.ok(table(c.report()), "printed report");
@@ -634,7 +634,7 @@ describe("what if you sold", () => {
     const c = await load("?customRent=2600&saleOn=0&view=consumer");
     assert.doesNotMatch(c.text(), /What if you sold\?/);
     assert.doesNotMatch(c.report().textContent, /If sold after/);
-    const f = (await load("?customRent=2600&saleOn=0")).text();
+    const f = (await load("?customRent=2600&saleOn=0&irrOn=0")).text();
     assert.match(f, /Include a sale scenarioOff — for owners who plan to keep the ADU/);
     assert.doesNotMatch(f, /Selling costs|Sell after/);
     assert.match(f, /Value multiplier/, "the ADU's value still counts");
@@ -755,7 +755,7 @@ async function enter(p, label, text, key) {
 }
 
 describe("where the money goes", () => {
-  const steps = el => [...el.querySelectorAll("div[style*='grid-template-columns']")].map(r => [r.children[0]?.textContent, money(r.children[2]?.textContent)]).filter(([l, v]) => l && !Number.isNaN(v));
+  const steps = el => [...el.querySelectorAll(".wf-row")].map(r => [r.children[0]?.textContent, money(r.children[2]?.textContent)]).filter(([l, v]) => l && !Number.isNaN(v));
   test("the steps add up to the total, in both views", async () => {
     for (const view of ["internal", "consumer"]) {
       const p = await load("?customRent=2600&origFeeOn=1&furnishing=5000&view=" + view);
@@ -946,7 +946,7 @@ describe("printed report", () => {
   test("headings are in Title Case", async () => {
     const r = (await load("?customRent=2600&cashDown=20&cmpOn=1")).report();
     const heads = [...r.querySelectorAll("h2")].map(h => h.textContent);
-    assert.deepEqual(heads, ["Project Cost", "Return Summary at Loan Payoff", "Financing", "Operating Assumptions", "Cash Position Over Time", "Net Equity Over Time", "Stress Tests", "Financing Options Compared", "Annual Projection", "Notes and Method"]);
+    assert.deepEqual(heads, ["Project Cost", "Return Summary at Loan Payoff", "Financing", "Operating Assumptions", "Cash Position Over Time", "Net Equity Over Time", "Internal Rate of Return", "Stress Tests", "Financing Options Compared", "Annual Projection", "Notes and Method"]);
   });
   test("asks for a rent when there isn't one", async () => {
     assert.match((await load("?sqft=600")).report().textContent, /Enter the rent/);
@@ -954,7 +954,7 @@ describe("printed report", () => {
 });
 
 describe("stress tests", () => {
-  const rows = p => [...p.doc.querySelectorAll(".screen-only table tbody tr")].map(tr => {
+  const rows = p => [...[...p.doc.querySelectorAll(".screen-only table")].find(t => /Base case/.test(t.textContent)).querySelectorAll("tbody tr")].map(tr => {
     const td = [...tr.querySelectorAll("td")];
     return { label: td[0].textContent, payback: parseFloat(td[2].textContent), ret: money(td[3].firstChild.textContent) * (/k$/.test(td[3].firstChild.textContent) ? 1000 : 1) };
   });
@@ -1010,5 +1010,119 @@ describe("accessibility", () => {
     for (const r of ranges) assert.ok(doc.getElementById(r.getAttribute("aria-labelledby")), "slider label");
     assert.ok(doc.querySelector("button[role=switch]"));
     assert.equal(doc.querySelectorAll("[role=radiogroup][aria-label='Rental strategy'] button[role=radio]").length, 3);
+  });
+});
+
+describe("internal rate of return", () => {
+  // The printed report's IRR table: { years: [...], you: [...], proj: [...] }.
+  const table = p => {
+    const t = [...p.report().querySelectorAll("table")].find(t => /^Sold after/.test(t.textContent));
+    if (!t) return null;
+    const cells = r => [...r.children].slice(1).map(c => c.textContent);
+    const [you, proj] = [...t.querySelectorAll("tbody tr")].map(cells);
+    return { years: cells(t.querySelector("thead tr")), you, proj };
+  };
+  const num = s => parseFloat(s.replace("−", "-"));
+  test("matches a hand-worked all-cash case", async () => {
+    // No build, no growth, no tax, no selling costs: one payment in, level income, one sale.
+    const p = await load("?customRent=2000&cashDown=100&buildMonths=0&growth=0&taxGrowth=0&insGrowth=0&sellCost=0&saleYear=10&maint=10&vacancy=10&taxRate=1&insurance=0.5");
+    const cost = money(p.text().match(/Total est\.(\$[\d,]+)/)[1]);
+    const insBase = Math.round((600 * 300 + 10000) * 1.2);
+    const income = 2000 * 0.9 * 0.9 - cost * 0.01 / 12 - insBase * 0.005 / 12, value = 2000 * 110;
+    const npv = r => { const q = Math.pow(1 + r, 1 / 12) - 1, v = Math.pow(1 + q, -120); return -cost + income * (1 - v) / q + value * v; };
+    let lo = 0.0001, hi = 1; for (let i = 0; i < 80; i++) { const m = (lo + hi) / 2; if (npv(m) > 0) lo = m; else hi = m; }
+    const t = table(p);
+    assert.ok(Math.abs(num(t.you[t.years.indexOf("10 yr")]) - lo * 100) <= 0.051, t.you + " vs " + lo * 100);
+    assert.equal(t.proj, undefined, "one row when there's no loan");
+  });
+  test("works at 0% down, where only monthly shortfalls go in", async () => {
+    const t = (await load("?customRent=2400&view=consumer")).text();
+    assert.match(t, /Return on your money \(IRR\).*Your own cash earns[\d.]+%\/yrSame ADU with no loan[\d.]+%\/yr/);
+    assert.match(t, /The 7\.5% loan (raises|lowers) your return/);
+  });
+  test("what goes in and comes out agrees with the sale card", async () => {
+    for (const qs of ["?customRent=2600&cashDown=20&incomeTax=32&saleYear=8", "?customRent=3500&cashDown=40&saleYear=15", "?customRent=1500&saleYear=2"]) {
+      const t = (await load(qs + "&saleOn=1&view=consumer")).text();
+      const m = t.match(/You'd put in (\$[\d,]+).*?get back (\$[\d,]+)/);
+      const proceeds = money(t.match(/Cash from the sale(−?\$[\d,]+)/)[1]), cash = money(t.match(/minus your down payment(?: and construction interest)?([+−]?\$[\d,]+)/)[1]);
+      assert.ok(Math.abs(money(m[2]) - money(m[1]) - proceeds - cash) <= 3, qs);
+    }
+  });
+  test("says so when there's no rate to report, instead of a made-up one", async () => {
+    const none = (await load("?customRent=9000&conIntMode=none&view=consumer")).text();
+    assert.match(none, /Your own cash earnsNo cash in.*You'd never put in a dollar of your own/);
+    const loss = (await load("?customRent=600&saleYear=1&view=consumer")).text();
+    assert.match(loss, /Your own cash earnsTotal loss/);
+    assert.doesNotMatch(none + loss, /NaN|Infinity|undefined|null/);
+  });
+  test("the year slider drives the card, and the figure is highlighted in the table", async () => {
+    const p = await load("?customRent=2600&cashDown=20&saleYear=12");
+    const big = p.text().match(/Your own cash earns([\d.]+%)\/yr/)[1], t = table(p);
+    assert.deepEqual(t.years, ["5 yr", "10 yr", "12 yr", "15 yr", "20 yr", "30 yr"]);
+    assert.equal(t.you[2], big);
+  });
+  test("ranks financing options, and can be switched off everywhere", async () => {
+    assert.match((await load("?customRent=2600&cmpOn=1&saleYear=12")).text(), /IRR if sold after 12 years/);
+    const p = await load("?customRent=2600&cmpOn=1");
+    await p.click("Show the internal rate of return (IRR)");
+    assert.doesNotMatch(p.text(), /Return on your money|IRR if sold|Sell after/);
+    assert.equal(table(p), null);
+    assert.equal(p.saved().irrOn, false);
+  });
+  test("a small down payment no longer shows an inflated return on 'the cash you put in'", async () => {
+    assert.doesNotMatch((await load("?customRent=2400&cashDown=5&view=consumer")).text(), /%\/yr on the \$/);
+  });
+});
+
+describe("review fixes", () => {
+  test("rates show exactly as entered", async () => {
+    assert.match((await load("?customRent=2400&rate=7")).text(), /Interest rate7\.0%/);
+    const p = await load("?customRent=2400&rate=7.25&view=consumer");
+    assert.match(p.text(), /7\.25% \/ 10-year/);
+    assert.match(p.report().textContent, /7\.25% fixed/);
+  });
+  test("an all-cash project never pays a loan origination fee", async () => {
+    const p = await load("?customRent=2400&cashDown=100&origFeeOn=1&view=consumer");
+    assert.doesNotMatch(p.text(), /loan fee =/);
+    assert.match(p.text(), /Doesn't apply — you're paying in cash/);
+    assert.doesNotMatch(p.report().textContent, /Loan origination fee/);
+  });
+  test("hybrid costs are weighted by revenue, not months", async () => {
+    // 4 months at $200/night vs 8 months at $2,000: STR is 60.3% of revenue, not a third of it.
+    const r = (await load("?customRent=2000&rentalMode=hybrid&strMonths=4&strADR=200&vacancy=0&strVacancy=40&mgmt=0&maint=3&strCosts=40")).report().textContent;
+    const str = 4 * 200 * 30.4, share = str / (str + 8 * 2000);
+    assert.ok(Math.abs(parseFloat(r.match(/Vacancy([\d.]+)% of gross/)[1]) - share * 40) < 0.06);
+    const coll = str * 0.6 / (str * 0.6 + 16000);
+    assert.ok(Math.abs(parseFloat(r.match(/hosting([\d.]+)% of collected/)[1]) - (3 + 40 * coll)) < 0.06);
+  });
+  test("the rent stress test matches actually entering the lower rent", async () => {
+    const low = (await load("?customRent=2400&view=consumer")).text().match(/Rent 10% below estimate(.*?k)/)[1];
+    assert.equal(low, (await load("?customRent=2160&view=consumer")).text().match(/Base case(.*?k)/)[1]);
+  });
+  test("a shared link stays in the address bar until the visitor edits", async () => {
+    const p = await load("?customRent=3333&view=consumer");
+    assert.match(p.w.location.search, /customRent=3333/);
+    await p.type("#cRent", "3400");
+    assert.equal(p.w.location.search, "");
+  });
+  test("comparison boxes accept figures typed a digit at a time", async () => {
+    const p = await load("?customRent=2400&cmpOn=1"), sel = "input[aria-label='Option B term']";
+    await p.type(sel, "1");
+    assert.equal(p.doc.querySelector(sel).value, "1");
+    await p.type(sel, "12");
+    assert.equal(p.doc.querySelector(sel).value, "12");
+    assert.equal(p.saved().cmpBTerm, 12);
+  });
+  test("short-term rentals can set the long-term rent their value is based on", async () => {
+    const p = await load("?rentalMode=str&strADR=200");
+    await p.type("#rentAmt", "3000");
+    assert.match(p.text(), /Value & selling\$330,000/);
+    assert.match(p.text(), /\$6,080\/mo/, "revenue still comes from the nightly rate");
+  });
+  test("sources that are gone aren't linked", async () => {
+    const p = await load("?customRent=2400");
+    await p.click("Sources & data provenance");
+    assert.ok(![...p.doc.querySelectorAll("a")].some(a => /verifiedadu|hostcompliance|zh-hans/.test(a.href)));
+    assert.match(p.text(), /page no longer online/);
   });
 });

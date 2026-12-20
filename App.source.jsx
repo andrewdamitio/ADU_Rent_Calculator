@@ -109,9 +109,33 @@ function runModel(p){
 const annualized=(gain,base,years)=>{if(!(base>0)||!(years>0))return null;const x=1+gain/base;return x<=0?-100:(Math.pow(x,1/years)-1)*100};
 const fYr=v=>v===Infinity?"Never":v>50?"50+ yr":v.toFixed(1)+" yr";
 const fD=n=>{const r=Math.round(n);return(r<0?"−$":"$")+Math.abs(r).toLocaleString()};
-const fK=n=>{const a=Math.abs(n),s=n<0?"-":"+";return a>=1000?s+"$"+Math.round(a/1000)+"k":s+"$"+Math.round(a)};
+const fK=n=>{const a=Math.abs(n),s=n<0?"−":"+";return a>=999500?s+"$"+(a/1e6).toFixed(a>=1e7?1:2)+"M":a>=1000?s+"$"+Math.round(a/1000)+"k":s+"$"+Math.round(a)};
+// A percentage as entered: at least one decimal, up to three (7 → "7.0", 7.25 → "7.25", 7.125 → "7.125").
+const fRate=v=>{const t=String(Math.round(v*1000)/1000);return t.includes(".")?t:t+".0"};
 
-const CI={"Rent":"Year-1 monthly rent at the current ADU size, as entered.\n\nIf STR mode is on, revenue is the nightly rate × 30.4 nights (before unbooked nights).","Net":"First-month rent minus operating expenses (pre-tax).\n\nProperty tax, insurance, maintenance, vacancy, management.","Cov.":"First-month pre-tax net rent ÷ loan payment.\n\nIgnores equity, rent growth, and income tax.\n100% = breakeven monthly.","+/−":"First-month pre-tax net rent minus loan payment.\n\nDoes NOT reflect rent growth or taxes.\n\nGreen = passive income.\nRed = monthly subsidy.","CF+":"Years from project start until monthly cash flow turns positive: rent after expenses and income tax, minus the loan payment.\n\n'Now' = positive from the first rent check.\n* = only turned positive because the loan ended.\n\nAccounts for rent growth AND income tax (interest + depreciation deductions shrink over time).","Payback":"Years from project start until the ADU has paid back every dollar you put in: your down payment plus any months where you covered a shortfall.\n\nUses after-tax cash flow after loan payments, so financing costs count. 'Immediate' = $0 down and never out of pocket.\n\nGreen ≤ term. Yellow ≤ 1.5×.\nRed = longer.","Equity":"Rough estimate of value added on day one: the value multiplier (a gross rent multiplier, set under Value & selling) × monthly long-term rent.\n\nSimplified heuristic — real appraisers use sales comparables first, income approach as a cross-check. The right multiplier varies sharply: coastal CA and Seattle have GRMs of 200–300×, so this likely understates value there. Midwest markets are closer to 80–120×.\n\nAlways uses LTR rent, not STR income.\n\nGreen = gross estimate exceeds ADU cost.","Return":"Your net position when the loan is paid off: the ADU's estimated value at that point, plus cumulative after-tax cash flow, minus your down payment.\n\nThe first % is the compound annual return on TOTAL PROJECT COST from project start to loan payoff (construction included) — the denominator is the full cost whether you financed it or not.\n\nThe second is the same on the cash you actually put in. It is undefined at 0% down, where you invested nothing."};
+// Internal rate of return on monthly cash flows (flows[0] is the project start), as a compound
+// annual rate. Returns {irr, why, put, got}: put and got are the dollars paid in and received.
+// There isn't always a rate to report, and `why` says so instead of showing a misleading number:
+//  "none" = no money was ever put in, "loss" = too little comes back for any rate above −99%/yr,
+//  "high" = over 1,000%/yr, "many" = the flows change sign in a way that has no single answer.
+const IRR_GRID=(()=>{const g=[];for(let r=-99;r<100;r++)g.push(r/100);for(let r=1;r<=10;r*=1.1)g.push(r);g.push(10);return g})();
+function irrOf(flows){
+  let put=0,got=0;for(const x of flows){if(x<0)put-=x;else got+=x}
+  if(put<1)return{irr:null,why:"none",put:0,got};
+  const npv=r=>{const q=Math.pow(1+r,-1/12);let d=1,t=0;for(const x of flows){t+=x*d;d*=q}return t};
+  let prev=npv(IRR_GRID[0]),first=prev,hits=0,lo=0,hi=0;
+  for(let i=1;i<IRR_GRID.length;i++){const v=npv(IRR_GRID[i]);if((prev>0)!==(v>0)){hits++;lo=IRR_GRID[i-1];hi=IRR_GRID[i]}prev=v}
+  if(hits===0)return{irr:null,why:first>0?"high":"loss",put,got};
+  // An investment's NPV falls as the rate rises: positive at the low end, crossing zero once.
+  if(hits>1||first<=0)return{irr:null,why:"many",put,got};
+  for(let i=0;i<60;i++){const mid=(lo+hi)/2;if(npv(mid)>0)lo=mid;else hi=mid}
+  return{irr:(lo+hi)/2*100,why:null,put,got};
+}
+const fIrr=x=>x.irr===null?{none:"No cash in",loss:"Total loss",high:"Over 100%/yr",many:"n/a"}[x.why]:x.irr>100?"Over 100%/yr":(x.irr<0?"−":"")+Math.abs(x.irr).toFixed(1)+"%/yr";
+// For ranking: no cash in beats any rate; a total loss is below every rate.
+const irrRank=x=>x.irr!==null?x.irr:x.why==="none"?Infinity:x.why==="high"?1e6:x.why==="loss"?-100:NaN;
+
+const CI={"Rent":"Year-1 monthly rent at the current ADU size, as entered.\n\nIf STR mode is on, revenue is the nightly rate × 30.4 nights (before unbooked nights).","Net":"First-month rent minus operating expenses (pre-tax).\n\nProperty tax, insurance, maintenance, vacancy, management.","Cov.":"First-month pre-tax net rent ÷ loan payment.\n\nIgnores equity, rent growth, and income tax.\n100% = breakeven monthly.","+/−":"First-month pre-tax net rent minus loan payment.\n\nDoes NOT reflect rent growth or taxes.\n\nGreen = passive income.\nRed = monthly subsidy.","CF+":"Years from project start until monthly cash flow turns positive: rent after expenses and income tax, minus the loan payment.\n\n'Now' = positive from the first rent check.\n* = only turned positive because the loan ended.\n\nAccounts for rent growth AND income tax (interest + depreciation deductions shrink over time).","Payback":"Years from project start until the ADU has paid back every dollar you put in: your down payment plus any months where you covered a shortfall.\n\nUses after-tax cash flow after loan payments, so financing costs count. 'Immediate' = $0 down and never out of pocket.\n\nGreen ≤ term. Yellow ≤ 1.5×.\nRed = longer.","Equity":"Rough estimate of value added on day one: the value multiplier (a gross rent multiplier, set under Value & selling) × monthly long-term rent.\n\nSimplified heuristic — real appraisers use sales comparables first, income approach as a cross-check. The right multiplier varies sharply: coastal CA and Seattle have GRMs of 200–300×, so this likely understates value there. Midwest markets are closer to 80–120×.\n\nAlways uses LTR rent, not STR income.\n\nGreen = gross estimate exceeds ADU cost.","Return":"Your net position when the loan is paid off: the ADU's estimated value at that point, plus cumulative after-tax cash flow, minus your down payment.\n\nThe % is the compound annual return on TOTAL PROJECT COST from project start to loan payoff (construction included) — the denominator is the full cost whether you financed it or not.\n\nFor the return on your own cash, counting when each dollar goes in and comes out, see the IRR."};
 
 // Site work worked out from facts about the lot instead of raw dollar amounts. Typical
 // 2025–2026 unit costs, set so the default detached scenario matches the earlier dollar defaults:
@@ -182,7 +206,7 @@ const PTYPES={
 const DEF={projectType:"detached",...PTYPES.detached.v,siteMode:"dollars",...PTYPES.detached.f,rentalMode:"ltr",strADR:125,strGrowth:2,strCosts:20,strVacancy:15,strMonths:4,furnishing:0,cashDown:0,origFeeOn:false,origFee:5,rate:7.5,term:10,conIntMode:"paid",conPremium:0,horizon:10,taxRate:1.1,taxGrowth:2,insurance:0.5,insGrowth:5,maint:8,vacancy:5,mgmt:0,growth:3,grm:110,clientName:"",clientAddr:"",prepName:"",prepCompany:"",reportNotes:"",cmpOn:false,
   cmpBOn:true,cmpBName:"Home equity loan, 15 yr",cmpBRate:8,cmpBTerm:15,cmpBDown:0,cmpBFee:2,
   cmpCOn:true,cmpCName:"HELOC, 20 yr",cmpCRate:8.5,cmpCTerm:20,cmpCDown:0,cmpCFee:0,
-  cmpDOn:true,cmpDName:"All cash",cmpDRate:0,cmpDTerm:10,cmpDDown:100,cmpDFee:0,hookupCity:"ca",saleOn:false,saleYear:10,sellCost:6,incomeTax:0,lossCarry:true,firmOn:false,firm:"eeeeeeeeeee",customRent:0,customName:"",view:"internal"};
+  cmpDOn:true,cmpDName:"All cash",cmpDRate:0,cmpDTerm:10,cmpDDown:100,cmpDFee:0,hookupCity:"ca",saleOn:false,irrOn:true,saleYear:10,sellCost:6,incomeTax:0,lossCarry:true,firmOn:false,firm:"eeeeeeeeeee",customRent:0,customName:"",view:"internal"};
 const SK="adu-calc-v16";
 // Fields that make up a shareable scenario link — everything except UI-only state.
 const SHARE_KEYS=Object.keys(DEF).filter(k=>k!=="view");
@@ -230,10 +254,43 @@ function shareParamsFromLocation(){
   out.view=p.get("view")==="consumer"?"consumer":"internal";
   return out;
 }
-const tk="#6e7681",tb="#58a6ff",gn="#3fb950",yl="#d29922",rd="#f85149";
-const card={background:"#161b22",border:"1px solid #21262d",borderRadius:10};
+// One light palette for the whole page. The accent is the printed report's navy, so the Full model,
+// the Summary and the PDF read as one product.
+const LT={bg:"#f4f6f8",card:"#ffffff",border:"#dde4ec",borderLight:"#eef2f6",line:"#c5d0dc",text:"#14202e",body:"#3f4f63",muted:"#5c6b7f",mutedLight:"#8a98aa",pos:"#15803d",posBg:"#e6f4ea",info:"#1f4e79",infoBg:"#e8eff6",warn:"#a65a00",warnBg:"#fdf2dd",neg:"#b3261e",negBg:"#fcebea"};
+const tk=LT.mutedLight,tb=LT.info,gn=LT.pos,yl=LT.warn,rd=LT.neg;
+const card={background:LT.card,border:"1px solid "+LT.border,borderRadius:12,boxShadow:"0 1px 2px rgba(20,32,46,0.04)"};
+const ltCard=card;
+// Serif for headings and headline figures; the sans (with tabular digits) for every other number.
+const HF="'Fraunces',serif",NF="'DM Sans',sans-serif";
+// Chart lines, checked for color-blind separation; each line also has its own dash pattern.
+const CH={net:"#257de0",value:"#f47230",cash:"#00937a",loan:"#6b7787"};
 
-function IT({text,align}){const[o,sO]=useState(false);const[pin,sP]=useState(false);const[shiftX,setShiftX]=useState(0);const r=useRef(null);const popRef=useRef(null);useEffect(()=>{if(!o)return;const h=e=>{if(r.current&&!r.current.contains(e.target)){sO(false);sP(false)}};document.addEventListener("mousedown",h);document.addEventListener("touchstart",h);return()=>{document.removeEventListener("mousedown",h);document.removeEventListener("touchstart",h)}},[o]);useLayoutEffect(()=>{if(!o){setShiftX(0);return}const el=popRef.current;if(!el)return;const rect=el.getBoundingClientRect(),m=8;let dx=0;if(rect.right>window.innerWidth-m)dx=window.innerWidth-m-rect.right;else if(rect.left<m)dx=m-rect.left;setShiftX(dx)},[o]);const ls=text.split("\n");const pos=align==="left"?{left:-4}:align==="right"?{right:-4}:{left:"50%"};const centerT=align==="left"||align==="right"?"":"translateX(-50%) ";const shiftT=shiftX?"translateX("+shiftX+"px)":"";const popTransform=(centerT+shiftT).trim()||undefined;const arr=align==="left"?{left:12}:align==="right"?{right:12}:{left:"50%",marginLeft:-4};return(<span ref={r} style={{position:"relative",display:"inline-block",marginLeft:3,verticalAlign:"middle"}}><span role="button" tabIndex={0} aria-label="More information" onClick={e=>{e.stopPropagation();sP(v=>{const n=!v;sO(n);return n})}} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();sP(v=>{const n=!v;sO(n);return n})}if(e.key==="Escape"){sP(false);sO(false)}}} onMouseEnter={()=>sO(true)} onMouseLeave={()=>{if(!pin)sO(false)}} style={{display:"inline-flex",alignItems:"center",justifyContent:"center",width:16,height:16,borderRadius:"50%",border:"1px solid "+(o?tb:"#3d444d"),color:o?tb:tk,fontSize:10,fontWeight:700,cursor:"pointer",transition:"all 0.15s",fontFamily:"'DM Sans',sans-serif",letterSpacing:0,textTransform:"none",lineHeight:1,userSelect:"none"}}>?</span>{o&&(<div ref={popRef} style={{position:"absolute",bottom:"calc(100% + 8px)",...pos,transform:popTransform,width:200,padding:"8px 10px",background:"#1c2129",border:"1px solid #30363d",borderRadius:8,fontSize:10.5,fontWeight:400,fontFamily:"'DM Sans',sans-serif",color:"#c9d1d9",lineHeight:1.5,textTransform:"none",letterSpacing:"normal",textAlign:"left",zIndex:100,boxShadow:"0 8px 24px rgba(0,0,0,0.5)",wordWrap:"break-word",whiteSpace:"normal"}}>{ls.map((l,i)=>l===""?<div key={i} style={{height:4}}/>:<div key={i}>{l}</div>)}<div style={{position:"absolute",bottom:-5,...arr,width:8,height:8,background:"#1c2129",borderRight:"1px solid #30363d",borderBottom:"1px solid #30363d",transform:"translateX("+(-shiftX)+"px) rotate(45deg)"}}/></div>)}</span>)}
+// The "?" help bubble. Positioned against the window (not its card), so it's never cut off by a
+// scrolling column or the edge of a phone screen; it opens upward, or downward when there's no room.
+function IT({text}){
+  const[open,setOpen]=useState(false);const[pin,setPin]=useState(false);const[pos,setPos]=useState(null);
+  const ref=useRef(null),popRef=useRef(null);
+  const close=()=>{setOpen(false);setPin(false)};
+  useEffect(()=>{
+    if(!open)return;
+    const out=e=>{if(ref.current&&!ref.current.contains(e.target))close()};
+    document.addEventListener("mousedown",out);document.addEventListener("touchstart",out);window.addEventListener("scroll",close,true);window.addEventListener("resize",close);
+    return()=>{document.removeEventListener("mousedown",out);document.removeEventListener("touchstart",out);window.removeEventListener("scroll",close,true);window.removeEventListener("resize",close)};
+  },[open]);
+  useLayoutEffect(()=>{
+    if(!open){setPos(null);return}
+    const b=ref.current.getBoundingClientRect(),p=popRef.current.getBoundingClientRect(),m=8,vw=document.documentElement.clientWidth,vh=window.innerHeight;
+    const left=Math.max(m,Math.min(b.left+b.width/2-p.width/2,vw-p.width-m)),above=b.top-p.height-m;
+    setPos({left,top:above>=m?above:Math.max(m,Math.min(b.bottom+m,vh-p.height-m))});
+  },[open]);
+  const toggle=()=>{const n=!pin;setPin(n);setOpen(n)};
+  return(<span ref={ref} style={{display:"inline-block",marginLeft:5,verticalAlign:"middle"}}>
+    <span role="button" tabIndex={0} aria-label="More information" onClick={e=>{e.stopPropagation();e.preventDefault();toggle()}}
+      onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();e.stopPropagation();toggle()}if(e.key==="Escape")close()}} onMouseEnter={()=>setOpen(true)} onMouseLeave={()=>{if(!pin)setOpen(false)}}
+      style={{display:"inline-flex",alignItems:"center",justifyContent:"center",width:17,height:17,borderRadius:"50%",border:"1px solid "+(open?tb:LT.line),background:open?LT.infoBg:"transparent",color:open?tb:LT.muted,fontSize:11,fontWeight:600,cursor:"pointer",lineHeight:1,userSelect:"none"}}>?</span>
+    {open&&<span ref={popRef} role="tooltip" style={{position:"fixed",left:pos?pos.left:0,top:pos?pos.top:0,visibility:pos?"visible":"hidden",boxSizing:"border-box",width:"min(300px, calc(100vw - 16px))",maxHeight:"calc(100vh - 16px)",overflowY:"auto",padding:"11px 14px",background:LT.text,borderRadius:8,fontSize:12.5,fontWeight:400,fontFamily:NF,color:"#e9eef4",lineHeight:1.5,textAlign:"left",zIndex:100,boxShadow:"0 10px 30px rgba(20,32,46,0.28)",whiteSpace:"pre-line"}}>{text}</span>}
+  </span>);
+}
 
 // A slider's value that turns into a text box when clicked, so an exact figure (a $11,240 quote)
 // can be typed. Accepts "$11,240", "11240", "12.5k" or "7.25%"; clamps to [lo, hi].
@@ -247,9 +304,9 @@ function EditVal({value,format,onChange,lo,hi,integer,style}){
   };
   if(edit)return(<input autoFocus type="text" inputMode="decimal" aria-label="Type a value" value={txt} onChange={e=>setTxt(e.target.value)} onFocus={e=>e.target.select()}
     onBlur={commit} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();e.target.blur()}if(e.key==="Escape"){setTxt(String(value));setEdit(false)}}}
-    style={{...style,width:120,textAlign:"right",background:"#0d1117",border:"1px solid "+tb,borderRadius:4,padding:"0 6px",outline:"none"}}/>);
+    style={{...style,width:120,textAlign:"right",background:LT.bg,border:"1px solid "+tb,borderRadius:4,padding:"0 6px",outline:"none"}}/>);
   return(<button type="button" title="Click to type an exact value" onClick={()=>{setTxt(String(value));setEdit(true)}}
-    style={{...style,background:"none",border:"none",borderBottom:"1px dashed #3d444d",padding:0,cursor:"text",lineHeight:1.2}}>{format(value)}</button>);
+    style={{...style,background:"none",border:"none",borderBottom:"1px dashed "+LT.line,padding:0,cursor:"text",lineHeight:1.2}}>{format(value)}</button>);
 }
 
 // An always-visible dollar box for lines where the user has chosen to enter amounts. Shows the
@@ -266,11 +323,11 @@ function MoneyInput({value,onChange,lo,hi,label}){
     editing.current=false;setTxt(null);
   };
   return(<span style={{position:"relative",display:"inline-flex",alignItems:"center"}}>
-    <span style={{position:"absolute",left:9,color:"#8b949e",fontFamily:"'Fraunces',serif",fontSize:14,pointerEvents:"none"}}>$</span>
+    <span style={{position:"absolute",left:9,color:LT.muted,fontFamily:NF,fontSize:14,pointerEvents:"none"}}>$</span>
     <input type="text" inputMode="numeric" className="fld" aria-label={label+" in dollars"} value={txt??Math.round(value).toLocaleString()}
       onFocus={e=>{editing.current=true;setTxt(String(Math.round(value)));const el=e.target;setTimeout(()=>el.select(),0)}} onChange={e=>setTxt(e.target.value)} onBlur={commit}
       onKeyDown={e=>{if(e.key==="Enter")e.target.blur();if(e.key==="Escape"){editing.current=false;setTxt(null);e.target.blur()}}}
-      style={{width:124,padding:"5px 9px 5px 22px",textAlign:"right",background:"#0d1117",border:"1px solid #30363d",borderRadius:6,color:"#e6edf3",fontSize:15,fontFamily:"'Fraunces',serif",fontWeight:600,outline:"none",boxSizing:"border-box"}}/>
+      style={{width:124,padding:"5px 9px 5px 22px",textAlign:"right",background:LT.bg,border:"1px solid "+LT.line,borderRadius:6,color:LT.text,fontSize:15,fontFamily:NF,fontWeight:600,outline:"none",boxSizing:"border-box"}}/>
   </span>);
 }
 
@@ -284,31 +341,63 @@ function RentInput({id,value,onChange,style}){
     onFocus={()=>setTxt(value>0?String(Math.round(value)):"")} onChange={e=>{setTxt(e.target.value);onChange(parse(e.target.value))}} onBlur={()=>setTxt(null)}/>);
 }
 
-function TS({label,value,onChange,min,max,step,format,ticks,badge,typeMin,typeMax,box}){const id=useId();const pct=v=>((v-min)/(max-min))*100;return(<div style={{display:"flex",flexDirection:"column"}}><div style={{display:"flex",justifyContent:"space-between",alignItems:box?"center":"baseline",marginBottom:box?6:3,gap:8}}><span style={{fontSize:12,color:"#8b949e"}}><span id={id}>{label}</span>{badge&&<span style={{marginLeft:6,fontSize:11,color:tb,background:"rgba(88,166,255,0.1)",padding:"1px 6px",borderRadius:4,fontWeight:600}}>{badge}</span>}</span>{box?<MoneyInput value={value} onChange={onChange} lo={typeMin??min} hi={typeMax??max} label={box}/>:<EditVal value={value} format={format} onChange={onChange} lo={typeMin??min} hi={typeMax??max} integer={Number.isInteger(step)} style={{fontSize:15,fontFamily:"'Fraunces',serif",fontWeight:600,color:"#e6edf3"}}/>}</div><input type="range" aria-labelledby={id} aria-valuetext={String(format(value))} min={min} max={max} step={step} value={value} onChange={e=>onChange(parseFloat(e.target.value))} style={{width:"100%",accentColor:tb,height:5,cursor:"pointer",margin:0}}/>{ticks&&ticks.length>0&&(<div style={{position:"relative",height:36,marginTop:2}}>{(()=>{
+// Styled slider. --p is how far along the handle sits (0–1), used to fill the track behind it.
+function Range({value,min,max,step,onChange,style,...rest}){
+  const p=Math.min(1,Math.max(0,(value-min)/(max-min)));
+  return(<input type="range" className="rng" min={min} max={max} step={step} value={value} onChange={e=>onChange(parseFloat(e.target.value))} {...rest} style={{...style,"--p":p}}/>);
+}
+// Reference points under a slider. Labels drop to a lower row only when they'd overlap, and
+// clicking one sets the slider to it.
+const THUMB=18,TICK_H=15;
+function Ticks({ticks,min,max,value,onPick}){
+  const ref=useRef(null),W=useWidth(ref,560);
+  const frac=v=>(v-min)/(max-min),shown=ticks.filter(t=>frac(t.value)>=0&&frac(t.value)<=1);
   // Which tick is the handle sitting closest to? Only that label gets full contrast.
-  let near=-1,best=Infinity;ticks.forEach((t,i)=>{const d=Math.abs(pct(t.value)-pct(value));if(d<best){best=d;near=i}});
-  return ticks.map((t,i)=>{const left=pct(t.value);if(left<0||left>100)return null;const stagger=i%2===1;
-  // Clamp at the rails so edge labels stay inside the card instead of bleeding out.
-  const edge=left<8?"translateX(0)":left>92?"translateX(-100%)":"translateX(-50%)";
-  const align=left<8?"flex-start":left>92?"flex-end":"center";
-  const on=i===near&&best<6;
-  return(<div key={i} style={{position:"absolute",left:`${left}%`,transform:edge,display:"flex",flexDirection:"column",alignItems:align,pointerEvents:"none"}}><div style={{width:1,height:stagger?20:5,background:t.color||"#3d444d",alignSelf:align==="center"?"center":align,opacity:on?1:0.65}}/><span style={{fontSize:9.5,color:on?"#e6edf3":tk,whiteSpace:"nowrap",marginTop:1,fontWeight:on?600:500,transition:"color 0.15s"}}>{t.label}</span></div>)})})()}</div>)}</div>)}
+  let near=-1,best=0.06;shown.forEach((t,i)=>{const d=Math.abs(frac(t.value)-frac(value));if(d<best){best=d;near=i}});
+  const ends=[];
+  const placed=shown.map(t=>{
+    const x=THUMB/2+(W-THUMB)*frac(t.value),w=t.label.length*6+6,left=Math.min(Math.max(0,x-w/2),Math.max(0,W-w));
+    let row=0;while(row<3&&(ends[row]??-99)>left-4)row++;
+    ends[row]=left+w;return{t,x,w,left,row};
+  });
+  // A lower label gets a leader line only where it wouldn't cross the text above it.
+  const clear=p=>!placed.some(q=>q.row<p.row&&p.x>q.left&&p.x<q.left+q.w);
+  return(<div ref={ref} aria-hidden="true" style={{position:"relative",height:8+Math.max(1,ends.length)*TICK_H}}>
+    {placed.map((p,i)=>{const on=i===near;return(<React.Fragment key={i}>
+      <span style={{position:"absolute",left:p.x-1,top:0,width:2,borderRadius:1,height:p.row&&clear(p)?5+p.row*TICK_H:5,background:p.row?LT.line:p.t.color||LT.line,opacity:on||p.row?1:0.7}}/>
+      <span onClick={()=>onPick(p.t.value)} title={"Set to "+p.t.label} style={{position:"absolute",left:p.left,top:6+p.row*TICK_H,width:p.w,textAlign:p.left===0?"left":p.left+p.w>=W-1?"right":"center",fontSize:11,lineHeight:TICK_H+"px",whiteSpace:"nowrap",cursor:"pointer",color:on?LT.text:LT.muted,fontWeight:on?600:400}}>{p.t.label}</span>
+    </React.Fragment>)})}
+  </div>);
+}
+// A labelled slider with its value (click to type, or a dollar box) and optional reference points.
+function TS({label,value,onChange,min,max,step,format,ticks,badge,typeMin,typeMax,box}){
+  const id=useId(),lo=typeMin??min,hi=typeMax??max;
+  return(<div style={{display:"flex",flexDirection:"column",paddingBottom:4}}>
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",minHeight:30,gap:10}}>
+      <span style={{fontSize:13,color:LT.body}}><span id={id}>{label}</span>{badge&&<span style={{marginLeft:7,fontSize:11.5,color:tb,background:LT.infoBg,padding:"1px 7px",borderRadius:5,fontWeight:600}}>{badge}</span>}</span>
+      {box?<MoneyInput value={value} onChange={onChange} lo={lo} hi={hi} label={box}/>
+        :<EditVal value={value} format={format} onChange={onChange} lo={lo} hi={hi} integer={Number.isInteger(step)} style={{fontSize:14.5,fontFamily:NF,fontWeight:600,color:LT.text,whiteSpace:"nowrap"}}/>}
+    </div>
+    <Range aria-labelledby={id} aria-valuetext={String(format(value))} min={min} max={max} step={step} value={value} onChange={onChange}/>
+    {ticks&&ticks.length>0&&<Ticks ticks={ticks} min={min} max={max} value={value} onPick={onChange}/>}
+  </div>);
+}
 
 // Chooses HOW a section is estimated. Styled as option cards with a radio dot so it reads as a
 // choice of approach that governs the controls nested beneath it, not as one more answer.
 function MethodSwitch({label,value,onChange,options}){
   return(<div role="radiogroup" aria-label={label} style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(200px,1fr))",gap:8}}>
     {options.map(o=>{const on=value===o.value;return(
-      <button key={o.value} type="button" role="radio" aria-checked={on} onClick={()=>onChange(o.value)} style={{display:"flex",gap:10,alignItems:"flex-start",textAlign:"left",padding:"10px 12px",borderRadius:10,cursor:"pointer",fontFamily:"inherit",background:on?"rgba(88,166,255,0.10)":"transparent",border:(on?"1.5px solid "+tb:"1px dashed #3d444d"),transition:"border-color 0.15s, background 0.15s"}}>
-        <span aria-hidden="true" style={{flexShrink:0,width:16,height:16,marginTop:1,borderRadius:"50%",border:"2px solid "+(on?tb:"#6e7681"),display:"inline-flex",alignItems:"center",justifyContent:"center"}}>{on&&<span style={{width:8,height:8,borderRadius:"50%",background:tb}}/>}</span>
-        <span><span style={{display:"block",fontSize:13,fontWeight:600,color:on?"#e6edf3":"#c9d1d9"}}>{o.label}</span><span style={{display:"block",fontSize:11,color:"#8b949e",marginTop:2,lineHeight:1.35}}>{o.desc}</span></span>
+      <button key={o.value} type="button" role="radio" aria-checked={on} onClick={()=>onChange(o.value)} style={{display:"flex",gap:10,alignItems:"flex-start",textAlign:"left",padding:"10px 12px",borderRadius:10,cursor:"pointer",fontFamily:"inherit",background:on?"rgba(31,78,121,0.10)":"transparent",border:(on?"1.5px solid "+tb:"1px dashed "+LT.line),transition:"border-color 0.15s, background 0.15s"}}>
+        <span aria-hidden="true" style={{flexShrink:0,width:16,height:16,marginTop:1,borderRadius:"50%",border:"2px solid "+(on?tb:LT.muted),display:"inline-flex",alignItems:"center",justifyContent:"center"}}>{on&&<span style={{width:8,height:8,borderRadius:"50%",background:tb}}/>}</span>
+        <span><span style={{display:"block",fontSize:13.5,fontWeight:600,color:on?LT.text:LT.body}}>{o.label}</span><span style={{display:"block",fontSize:12,color:LT.muted,marginTop:2,lineHeight:1.35}}>{o.desc}</span></span>
       </button>)})}
   </div>);
 }
 // The controls governed by a MethodSwitch: indented under a rule in the accent colour.
-const pdLabel={display:"flex",flexDirection:"column",gap:4,fontSize:10.5,color:"#8b949e",textTransform:"uppercase",letterSpacing:"0.07em",fontWeight:500};
-const pdInput={background:"#0d1117",border:"1px solid #30363d",borderRadius:6,padding:"7px 10px",color:"#e6edf3",fontSize:13,fontFamily:"inherit",textTransform:"none",letterSpacing:0,outline:"none",boxSizing:"border-box",width:"100%"};
-const nested={marginTop:10,paddingLeft:14,borderLeft:"2px solid rgba(88,166,255,0.35)"};
+const pdLabel={display:"flex",flexDirection:"column",gap:4,fontSize:12,color:LT.muted,fontWeight:500};
+const pdInput={background:LT.bg,border:"1px solid "+LT.line,borderRadius:6,padding:"7px 10px",color:LT.text,fontSize:13.5,fontFamily:"inherit",textTransform:"none",letterSpacing:0,outline:"none",boxSizing:"border-box",width:"100%"};
+const nested={marginTop:10,paddingLeft:14,borderLeft:"2px solid rgba(31,78,121,0.35)"};
 
 // Budget confidence (optional): mark each cost line as an estimate, a quote, or a known price.
 // Each status implies a typical accuracy band, read as a 90% range: a rough estimate lands within
@@ -348,10 +437,10 @@ function budgetConfidence(amounts,firm,markup,contingencyAmt){
 }
 function BudgetConfidence({on,onToggle,firm,setFirm,bc,contingency,setContingency}){
   const setLine=(i,st)=>setFirm(firm.slice(0,i)+st+firm.slice(i+1));
-  const tile=(k,v,s)=>(<div key={k} style={{...card,background:"#0d1117",padding:"10px 12px"}}>
-    <div style={{fontSize:10.5,color:"#8b949e",textTransform:"uppercase",letterSpacing:"0.07em",fontWeight:600}}>{k}</div>
-    <div style={{fontFamily:"'Fraunces',serif",fontSize:19,fontWeight:600,color:"#e6edf3",marginTop:2}}>{v}</div>
-    <div style={{fontSize:11,color:"#6e7681",lineHeight:1.35}}>{s}</div>
+  const tile=(k,v,s)=>(<div key={k} style={{...card,background:LT.bg,padding:"10px 12px"}}>
+    <div style={{fontSize:12,color:LT.muted,fontWeight:600}}>{k}</div>
+    <div style={{fontFamily:HF,fontSize:19,fontWeight:600,color:LT.text,marginTop:2}}>{v}</div>
+    <div style={{fontSize:12,color:LT.muted,lineHeight:1.35}}>{s}</div>
   </div>);
   const cov=Math.round(bc.coverage);
   return(<div style={{display:"flex",flexDirection:"column",gap:10}}>
@@ -359,12 +448,12 @@ function BudgetConfidence({on,onToggle,firm,setFirm,bc,contingency,setContingenc
     {on&&(<div style={nested}>
       <div role="table" aria-label="Budget confidence by line" style={{display:"flex",flexDirection:"column"}}>
         {bc.lines.filter(l=>l.amt>0).map(l=>(
-          <div role="row" key={l.k} style={{display:"flex",alignItems:"center",gap:10,padding:"6px 0",borderBottom:"1px solid #21262d",flexWrap:"wrap"}}>
-            <span role="cell" style={{flex:"1 1 150px",fontSize:12.5,color:"#c9d1d9"}}>{l.label}</span>
-            <span role="cell" style={{fontFamily:"'Fraunces',serif",fontSize:14,fontWeight:600,color:"#e6edf3",minWidth:80,textAlign:"right"}}>{fD(l.amt)}</span>
-            <span role="cell"><span role="radiogroup" aria-label={l.label+" firmness"} style={{display:"inline-flex",border:"1px solid #30363d",borderRadius:6,overflow:"hidden"}}>
+          <div role="row" key={l.k} style={{display:"flex",alignItems:"center",gap:10,padding:"6px 0",borderBottom:"1px solid "+LT.border,flexWrap:"wrap"}}>
+            <span role="cell" style={{flex:"1 1 150px",fontSize:13.5,color:LT.body}}>{l.label}</span>
+            <span role="cell" style={{fontFamily:NF,fontSize:14,fontWeight:600,color:LT.text,minWidth:80,textAlign:"right"}}>{fD(l.amt)}</span>
+            <span role="cell"><span role="radiogroup" aria-label={l.label+" firmness"} style={{display:"inline-flex",border:"1px solid "+LT.line,borderRadius:6,overflow:"hidden"}}>
               {Object.entries(FIRM).map(([st,f])=>{const sel=l.st===st;return(
-                <button key={st} type="button" role="radio" aria-checked={sel} onClick={()=>setLine(l.i,st)} style={{padding:"4px 9px",fontSize:11,fontFamily:"inherit",cursor:"pointer",border:"none",borderRight:st!=="k"?"1px solid #30363d":"none",background:sel?(st==="e"?"rgba(210,153,34,0.18)":st==="q"?"rgba(88,166,255,0.18)":"rgba(63,185,80,0.18)"):"transparent",color:sel?(st==="e"?yl:st==="q"?tb:gn):"#8b949e",fontWeight:sel?600:400}}>{f.label}</button>)})}
+                <button key={st} type="button" role="radio" aria-checked={sel} onClick={()=>setLine(l.i,st)} style={{padding:"4px 9px",fontSize:12,fontFamily:"inherit",cursor:"pointer",border:"none",borderRight:st!=="k"?"1px solid "+LT.line:"none",background:sel?(st==="e"?"rgba(166,90,0,0.18)":st==="q"?"rgba(31,78,121,0.18)":"rgba(21,128,61,0.18)"):"transparent",color:sel?(st==="e"?yl:st==="q"?tb:gn):LT.muted,fontWeight:sel?600:400}}>{f.label}</button>)})}
             </span></span>
           </div>))}
       </div>
@@ -375,19 +464,19 @@ function BudgetConfidence({on,onToggle,firm,setFirm,bc,contingency,setContingenc
         {tile("Your budget holds",bc.sigma>0?"≈ "+cov+"%":"100%","of the time, with "+contingency+"% contingency")}
         {tile("Contingency for P80",bc.suggested+"%","of hard costs · you have "+contingency+"%")}
       </div>
-      {bc.suggested!==contingency&&<button type="button" onClick={()=>setContingency(bc.suggested)} style={{marginTop:10,padding:"7px 14px",borderRadius:8,fontSize:12,fontWeight:600,cursor:"pointer",fontFamily:"inherit",background:"transparent",border:"1px solid "+tb,color:tb}}>Use {bc.suggested}% contingency</button>}
+      {bc.suggested!==contingency&&<button type="button" onClick={()=>setContingency(bc.suggested)} style={{marginTop:10,padding:"7px 14px",borderRadius:8,fontSize:13,fontWeight:600,cursor:"pointer",fontFamily:"inherit",background:"transparent",border:"1px solid "+tb,color:tb}}>Use {bc.suggested}% contingency</button>}
 
       {bc.drivers.length>0&&(<div style={{marginTop:14}}>
-        <div style={{fontSize:12,color:"#8b949e",marginBottom:6}}>What drives the uncertainty — firm these up first</div>
+        <div style={{fontSize:13,color:LT.muted,marginBottom:6}}>What drives the uncertainty — firm these up first</div>
         {bc.drivers.filter(d=>d.share>=1).slice(0,5).map(d=>(
           <div key={d.k} style={{display:"grid",gridTemplateColumns:"minmax(120px,170px) 1fr 44px",alignItems:"center",gap:10,padding:"3px 0"}}>
-            <span style={{fontSize:12,color:"#c9d1d9"}}>{d.label} <span style={{color:d.st==="e"?yl:tb,fontSize:11}}>({FIRM[d.st].label.toLowerCase()})</span></span>
-            <span style={{height:10,background:"#0d1117",borderRadius:3,position:"relative"}}><span style={{position:"absolute",left:0,top:0,bottom:0,width:Math.max(d.share,1)+"%",background:d.st==="e"?yl:tb,borderRadius:3,opacity:0.8}}/></span>
-            <span style={{fontSize:12,color:"#e6edf3",textAlign:"right"}}>{Math.round(d.share)}%</span>
+            <span style={{fontSize:13,color:LT.body}}>{d.label} <span style={{color:d.st==="e"?yl:tb,fontSize:12}}>({FIRM[d.st].label.toLowerCase()})</span></span>
+            <span style={{height:10,background:LT.bg,borderRadius:3,position:"relative"}}><span style={{position:"absolute",left:0,top:0,bottom:0,width:Math.max(d.share,1)+"%",background:d.st==="e"?yl:tb,borderRadius:3,opacity:0.8}}/></span>
+            <span style={{fontSize:13,color:LT.text,textAlign:"right"}}>{Math.round(d.share)}%</span>
           </div>))}
       </div>)}
 
-      <div style={{fontSize:11,color:"#6e7681",marginTop:10,lineHeight:1.45}}>Each status is read as a 90% range — estimates ±25%, quotes ±10%, known prices fixed — and lines are combined as independent risks. P80 means an 80% chance the build costs less. Real overruns tend to skew upward, so treat these as floors. Build costs exclude any loan fee.</div>
+      <div style={{fontSize:12,color:LT.muted,marginTop:10,lineHeight:1.45}}>Each status is read as a 90% range — estimates ±25%, quotes ±10%, known prices fixed — and lines are combined as independent risks. P80 means an 80% chance the build costs less. Real overruns tend to skew upward, so treat these as floors. Build costs exclude any loan fee.</div>
     </div>)}
   </div>);
 }
@@ -395,7 +484,7 @@ function BudgetConfidence({on,onToggle,firm,setFirm,bc,contingency,setContingenc
 
 // One site fact: a label (with optional help) above a row of choices.
 function Fact({label,help,children}){
-  return(<div><div style={{fontSize:12,color:"#8b949e",marginBottom:5,display:"flex",alignItems:"center"}}>{label}{help&&<IT align="left" text={help}/>}</div>{children}</div>);
+  return(<div><div style={{fontSize:13,color:LT.muted,marginBottom:5,display:"flex",alignItems:"center"}}>{label}{help&&<IT text={help}/>}</div>{children}</div>);
 }
 const opts=pairs=>pairs.map(([value,label])=>({value,label}));
 // The site-facts questionnaire and the dollar amounts it produces, each with the reason.
@@ -411,7 +500,7 @@ function SiteFacts({s,set,sf}){
       <ModePills label="Equipment access" value={s.access} onChange={set("access")} options={opts([["open","Open"],["side","Side yard"],["tight","Tight"]])}/></Fact>}
     {isNew&&<Tog on={s.crane} onToggle={()=>set("crane")(!s.crane)} label="Crane set" sub="Prefab and modular units are lifted into place — about $6,000"/>}
     {!inside&&<Fact label="Demolition"><ModePills label="Demolition" value={s.demo} onChange={set("demo")} options={opts([["none","None"],["small","Shed or patio"],["structure","Existing building"]])}/></Fact>}
-    {!inside&&<div style={wide}><TS label={<>Distance to utility connections<IT align="left" text={"How far the trench runs from the house's water, sewer and electrical connections to the ADU. One shared trench is typical, at roughly $100 per foot."}/></>} value={s.trenchFt} onChange={set("trenchFt")} typeMin={0} typeMax={1000} min={0} max={300} step={10} format={v=>v+" ft"} ticks={[{value:30,label:"Close",color:gn},{value:80,label:"Typical",color:tb},{value:150,label:"Far",color:yl},{value:250,label:"Very far",color:rd}]}/></div>}
+    {!inside&&<div style={wide}><TS label={<>Distance to utility connections<IT text={"How far the trench runs from the house's water, sewer and electrical connections to the ADU. One shared trench is typical, at roughly $100 per foot."}/></>} value={s.trenchFt} onChange={set("trenchFt")} typeMin={0} typeMax={1000} min={0} max={300} step={10} format={v=>v+" ft"} ticks={[{value:30,label:"Close",color:gn},{value:80,label:"Typical",color:tb},{value:150,label:"Far",color:yl},{value:250,label:"Very far",color:rd}]}/></div>}
     {!inside&&<Fact label="Sewer" help={"If the ADU sits lower than the sewer connection, waste has to be pumped up with an ejector pump — about $8,000 installed."}>
       <ModePills label="Sewer" value={s.sewerPump?"pump":"gravity"} onChange={v=>set("sewerPump")(v==="pump")} options={opts([["gravity","Flows by gravity"],["pump","Needs a pump"]])}/></Fact>}
     {!inside&&<Tog on={s.gasLine} onToggle={()=>set("gasLine")(!s.gasLine)} label="Gas line to the ADU" sub="Adds about $20 per foot to the trench"/>}
@@ -419,11 +508,11 @@ function SiteFacts({s,set,sf}){
       <ModePills label="Existing electrical panel" value={s.panel} onChange={set("panel")} options={opts([["room","200A, has space"],["full","200A, full"],["small","100–150A"]])}/></Fact>
     <Tog on={s.allElectric} onToggle={()=>set("allElectric")(!s.allElectric)} label="All-electric ADU" sub="Heat pump and induction cooking need more panel capacity"/>
     <Fact label="Boundary survey"><ModePills label="Boundary survey" value={s.boundary} onChange={set("boundary")} options={opts([["needed","Needed"],["have","Have a recent one"]])}/></Fact>
-    <div style={{...wide,border:"1px solid #21262d",borderRadius:8,padding:"6px 12px",background:"#0d1117"}}>
+    <div style={{...wide,border:"1px solid "+LT.border,borderRadius:8,padding:"6px 12px",background:LT.bg}}>
       {[["Foundation","foundation"],["Grading, demo & access","sitePrep"],["Utility trenching","utilTrench"],["Electrical","electrical"],["Surveys & reports","surveys"]].map(([l,k],i)=>(
-        <div key={k} style={{display:"flex",justifyContent:"space-between",gap:12,padding:"7px 0",borderTop:i?"1px solid #21262d":"none"}}>
-          <div style={{minWidth:0}}><div style={{fontSize:12.5,color:"#c9d1d9"}}>{l}{k==="surveys"&&<span style={{fontSize:11,color:"#6e7681"}}> (counted in soft costs)</span>}</div><div style={{fontSize:11,color:"#8b949e",lineHeight:1.4}}>{sf.why[k]}</div></div>
-          <div style={{fontFamily:"'Fraunces',serif",fontSize:15,fontWeight:600,color:"#e6edf3",whiteSpace:"nowrap"}}>{sf[k]===0?"$0":fD(sf[k])}</div>
+        <div key={k} style={{display:"flex",justifyContent:"space-between",gap:12,padding:"7px 0",borderTop:i?"1px solid "+LT.border:"none"}}>
+          <div style={{minWidth:0}}><div style={{fontSize:13.5,color:LT.body}}>{l}{k==="surveys"&&<span style={{fontSize:12,color:LT.muted}}> (counted in soft costs)</span>}</div><div style={{fontSize:12,color:LT.muted,lineHeight:1.4}}>{sf.why[k]}</div></div>
+          <div style={{fontFamily:NF,fontSize:15,fontWeight:600,color:LT.text,whiteSpace:"nowrap"}}>{sf[k]===0?"$0":fD(sf[k])}</div>
         </div>))}
     </div>
   </div>);
@@ -433,25 +522,35 @@ function SiteFacts({s,set,sf}){
 // away from the template, with a link to restore it.
 function TypePicker({value,onPick,custom}){
   return(<div>
-    <div id="ptype-label" style={{fontSize:12,color:"#8b949e",marginBottom:6}}>What are you building?</div>
-    <div role="radiogroup" aria-labelledby="ptype-label" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))",gap:6}}>
+    <div id="ptype-label" style={{fontSize:13,color:LT.muted,marginBottom:6}}>What are you building?</div>
+    <div role="radiogroup" aria-labelledby="ptype-label" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(112px,1fr))",gap:8}}>
       {Object.entries(PTYPES).map(([k,t])=>{const on=value===k;return(
-        <button key={k} type="button" role="radio" aria-checked={on} onClick={()=>onPick(k)} style={{textAlign:"left",padding:"8px 10px",borderRadius:8,cursor:"pointer",fontFamily:"inherit",background:on?"rgba(88,166,255,0.12)":"transparent",border:"1px solid "+(on?tb:"#30363d"),transition:"border-color 0.15s, background 0.15s"}}>
-          <div style={{fontSize:12.5,fontWeight:600,color:on?"#e6edf3":"#c9d1d9"}}>{t.label}</div>
-          <div style={{fontSize:11,color:"#8b949e",marginTop:2,lineHeight:1.3}}>{t.desc}</div>
+        <button key={k} type="button" role="radio" aria-checked={on} onClick={()=>onPick(k)} style={{textAlign:"left",padding:"8px 10px",borderRadius:8,cursor:"pointer",fontFamily:"inherit",background:on?"rgba(31,78,121,0.12)":"transparent",border:"1px solid "+(on?tb:LT.line),transition:"border-color 0.15s, background 0.15s"}}>
+          <div style={{fontSize:13.5,fontWeight:600,color:on?LT.text:LT.body}}>{t.label}</div>
+          <div style={{fontSize:12,color:LT.muted,marginTop:2,lineHeight:1.3}}>{t.desc}</div>
         </button>)})}
     </div>
-    <div style={{fontSize:11,color:custom?yl:"#8b949e",marginTop:7,lineHeight:1.45}}>{custom
-      ?<>Customized from the {PTYPES[value].label.toLowerCase()} template · <button type="button" onClick={()=>onPick(value)} style={{background:"none",border:"none",padding:0,color:tb,fontSize:11,cursor:"pointer",textDecoration:"underline",fontFamily:"inherit"}}>Reset to template</button></>
+    <div style={{fontSize:12,color:custom?yl:LT.muted,marginTop:7,lineHeight:1.45}}>{custom
+      ?<>Customized from the {PTYPES[value].label.toLowerCase()} template · <button type="button" onClick={()=>onPick(value)} style={{background:"none",border:"none",padding:0,color:tb,fontSize:12,cursor:"pointer",textDecoration:"underline",fontFamily:"inherit"}}>Reset to template</button></>
       :"Typical 2025–2026 costs for this type. Adjust any line below, or type a quote into its $ box."}</div>
   </div>);
 }
 
-function Sub({label,value}){return(<div style={{display:"flex",justifyContent:"space-between",padding:"5px 0 1px",borderTop:"1px solid #21262d",marginTop:4}}><span style={{fontSize:11.5,color:"#6e7681"}}>{label}</span><span style={{fontSize:13,fontFamily:"'Fraunces',serif",fontWeight:600,color:"#8b949e"}}>{fD(value)}</span></div>)}
-function SL({children}){return <div style={{fontSize:11,color:"#8b949e",textTransform:"uppercase",letterSpacing:"0.09em",fontWeight:600,marginTop:22,marginBottom:10,paddingTop:12,borderTop:"1px solid #21262d"}}>{children}</div>}
-function Tog({on,onToggle,label,sub}){return(<button type="button" role="switch" aria-checked={on} onClick={onToggle} style={{display:"flex",alignItems:"center",gap:12,cursor:"pointer",userSelect:"none",background:"none",border:"none",padding:0,textAlign:"left",fontFamily:"inherit",width:"100%"}}><div style={{width:40,height:22,borderRadius:11,padding:2,background:on?tb:"#30363d",transition:"background 0.2s",flexShrink:0}}><div style={{width:18,height:18,borderRadius:9,background:"#e6edf3",transform:on?"translateX(18px)":"translateX(0)",transition:"transform 0.2s",boxShadow:"0 1px 3px rgba(0,0,0,0.3)"}}/></div><div><div style={{fontSize:13,fontWeight:500,color:"#e6edf3"}}>{label}</div>{sub&&<div style={{fontSize:11,color:"#8b949e",lineHeight:1.4,marginTop:1}}>{sub}</div>}</div></button>)}
-function ModePills({value,onChange,options,label}){return(<div role="radiogroup" aria-label={label} style={{display:"flex",gap:0,borderRadius:8,overflow:"hidden",border:"1px solid #30363d"}}>{options.map(o=>(<button type="button" role="radio" aria-checked={value===o.value} key={o.value} onClick={()=>onChange(o.value)} style={{padding:"8px 14px",cursor:"pointer",fontSize:12,fontFamily:"inherit",border:"none",fontWeight:value===o.value?600:400,color:value===o.value?"#e6edf3":"#8b949e",background:value===o.value?"#30363d":"transparent",transition:"all 0.15s",userSelect:"none",borderRight:"1px solid #30363d",flex:1,textAlign:"center"}}>{o.label}</button>))}</div>)}
-function Section({title,summary,open,onToggle,children}){const[hov,setHov]=useState(false);return(<div style={{...card,padding:open?"18px 22px 14px":"14px 22px",marginBottom:12}}><div onClick={onToggle} role="button" tabIndex={0} aria-expanded={open} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();onToggle()}}} onMouseEnter={()=>setHov(true)} onMouseLeave={()=>setHov(false)} style={{display:"flex",justifyContent:"space-between",alignItems:"center",cursor:"pointer",userSelect:"none",marginBottom:open?16:0,gap:8}}><span style={{fontSize:11,color:hov?"#e6edf3":"#8b949e",textTransform:"uppercase",letterSpacing:"0.08em",fontWeight:500,flexShrink:0,transition:"color 0.15s"}}>{title}</span><div style={{display:"flex",alignItems:"center",gap:8,minWidth:0}}><div style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",minWidth:0}}>{summary}</div><span style={{fontSize:13,color:hov?tb:tk,transform:open?"rotate(180deg)":"none",transition:"transform 0.15s, color 0.15s",display:"inline-flex",flexShrink:0,lineHeight:1}}>▾</span></div></div>{open&&children}</div>)}
+function Sub({label,value}){return(<div style={{display:"flex",justifyContent:"space-between",padding:"5px 0 1px",borderTop:"1px solid "+LT.border,marginTop:4}}><span style={{fontSize:12.5,color:LT.muted}}>{label}</span><span style={{fontSize:13.5,fontFamily:NF,fontWeight:600,color:LT.muted}}>{fD(value)}</span></div>)}
+function SL({children}){return <div style={{fontSize:14,color:LT.text,fontWeight:700,marginTop:22,marginBottom:8,paddingTop:16,borderTop:"1px solid "+LT.border}}>{children}</div>}
+function Tog({on,onToggle,label,sub}){return(<button type="button" role="switch" aria-checked={on} onClick={onToggle} style={{display:"flex",alignItems:"center",gap:12,cursor:"pointer",userSelect:"none",background:"none",border:"none",padding:0,textAlign:"left",fontFamily:"inherit",width:"100%"}}>
+  <span style={{width:40,height:22,boxSizing:"border-box",borderRadius:11,padding:2,background:on?tb:LT.line,transition:"background 0.2s",flexShrink:0}}><span style={{display:"block",width:18,height:18,borderRadius:9,background:"#fff",transform:on?"translateX(18px)":"translateX(0)",transition:"transform 0.2s",boxShadow:"0 1px 3px rgba(20,32,46,0.3)"}}/></span>
+  <span><span style={{display:"block",fontSize:13.5,fontWeight:600,color:LT.text}}>{label}</span>{sub&&<span style={{display:"block",fontSize:12,color:LT.muted,lineHeight:1.45,marginTop:1}}>{sub}</span>}</span>
+</button>)}
+function ModePills({value,onChange,options,label}){return(<div role="radiogroup" aria-label={label} style={{display:"flex",gap:3,padding:3,borderRadius:9,background:LT.borderLight,border:"1px solid "+LT.border}}>{options.map(o=>{const on=value===o.value;return(<button type="button" role="radio" aria-checked={on} key={o.value} onClick={()=>onChange(o.value)} style={{padding:"7px 8px",cursor:"pointer",fontSize:12.5,lineHeight:1.25,fontFamily:"inherit",border:"none",borderRadius:6,fontWeight:on?600:500,color:on?tb:LT.muted,background:on?LT.card:"transparent",boxShadow:on?"0 1px 3px rgba(20,32,46,0.16)":"none",transition:"background 0.15s",userSelect:"none",flex:1,textAlign:"center"}}>{o.label}</button>)})}</div>)}
+function Section({id,n,title,summary,open,onToggle,children}){return(<section id={id} className="sec" style={{...card,marginBottom:14}}>
+  <div onClick={onToggle} role="button" tabIndex={0} aria-expanded={open} className="sec-head" onKeyDown={e=>{if(e.target===e.currentTarget&&(e.key==="Enter"||e.key===" ")){e.preventDefault();onToggle()}}}>
+    <span className="sec-title" data-n={n}>{title}</span>
+    <div style={{marginLeft:"auto",textAlign:"right"}}>{summary}</div>
+    <span aria-hidden="true" style={{color:LT.muted,transform:open?"rotate(180deg)":"none",transition:"transform 0.15s",lineHeight:1}}>▾</span>
+  </div>
+  {open&&<div className="sec-body">{children}</div>}
+</section>)}
 
 // Pick a round axis step (1/2/2.5/5 × 10^n) that gives roughly `target` ticks.
 function niceStep(range,target){const raw=range/Math.max(1,target),p=Math.pow(10,Math.floor(Math.log10(raw||1))),f=raw/p;return(f<=1?1:f<=2?2:f<=2.5?2.5:f<=5?5:10)*p}
@@ -503,7 +602,7 @@ function TimeChart({pts,series,area,pointColor,vlines=[],marker,tooltip,height=2
         <clipPath id={uid+"a"}><rect x={PL} y={PT} width={cW} height={Math.max(0,zeroY-PT)}/></clipPath>
         <clipPath id={uid+"b"}><rect x={PL} y={zeroY} width={cW} height={Math.max(0,PT+cH-zeroY)}/></clipPath>
       </defs>
-      {yTicks.map((v,i)=>{const yy=yC(v);return(<g key={i}><line x1={PL} y1={yy} x2={W-PR} y2={yy} stroke="#e2e8f0" strokeWidth="1" strokeDasharray={v===0?"":"3,3"}/><text x={PL-6} y={yy+4} textAnchor="end" fontSize={FS} fill="#64748b">{fAx(v)}</text></g>)})}
+      {yTicks.map((v,i)=>{const yy=yC(v);return(<g key={i}><line x1={PL} y1={yy} x2={W-PR} y2={yy} stroke="#e2e8f0" strokeWidth="1" strokeDasharray=""/><text x={PL-6} y={yy+4} textAnchor="end" fontSize={FS} fill="#64748b">{fAx(v)}</text></g>)})}
       <line x1={PL} y1={zeroY} x2={W-PR} y2={zeroY} stroke="#64748b" strokeWidth="1"/>
       <path d={areaD} fill={"url(#"+uid+"p)"} clipPath={"url(#"+uid+"a)"}/>
       <path d={areaD} fill={"url(#"+uid+"n)"} clipPath={"url(#"+uid+"b)"}/>
@@ -519,14 +618,14 @@ function TimeChart({pts,series,area,pointColor,vlines=[],marker,tooltip,height=2
       {pts.map((p,i)=>!p.hidden&&<circle key={i} cx={xC(p.year)} cy={yC(p[main])} r={hov===i?6:narrow?2.5:3.5} fill={pointColor?pointColor(p):series[0].color} stroke="#fff" strokeWidth={hov===i?2.5:1.2} style={{pointerEvents:"none"}}/>)}
       {edges.map(({i,l,r})=><rect key={"h"+i} x={l} y={PT} width={Math.max(1,r-l)} height={cH} fill="transparent" style={{cursor:"pointer"}} onMouseEnter={()=>{if(!pin)setHov(i)}} onMouseLeave={()=>{if(!pin)setHov(null)}} onClick={e=>{e.stopPropagation();setPin(true);setHov(i)}}/>)}
     </svg>
-    {hp&&<div style={{position:"absolute",left:tipLeft,top:yC(hp[main]),transform:"translate(-50%, calc(-100% - 12px))",background:"#0f172a",color:"#fff",padding:"7px 11px",borderRadius:8,fontSize:12,fontFamily:"'DM Sans',sans-serif",whiteSpace:"nowrap",pointerEvents:"none",boxShadow:"0 4px 12px rgba(0,0,0,0.15)",zIndex:10}}>{tooltip(hp)}</div>}
+    {hp&&<div style={{position:"absolute",left:tipLeft,top:yC(hp[main]),transform:"translate(-50%, calc(-100% - 12px))",background:"#0f172a",color:"#fff",padding:"7px 11px",borderRadius:8,fontSize:13,fontFamily:"'DM Sans',sans-serif",whiteSpace:"nowrap",pointerEvents:"none",boxShadow:"0 4px 12px rgba(0,0,0,0.15)",zIndex:10}}>{tooltip(hp)}</div>}
   </div>);
 }
 
 const SRC=[
 {cat:"Academic & Government Data",links:[
 {t:"Statewide ADU Owner Survey — Terner Center, UC Berkeley (2024)",u:"https://ternercenter.berkeley.edu/blog/cci-adu-survey/",n:"Median CA ADU rent of $2,000/mo; 71% of ADUs cost <$200K to build; 8% are STR. Used to sanity-check rent and cost defaults."},
-{t:"Reaching California's ADU Potential & Need for ADU Finance — Terner Center",u:"https://ternercenter.berkeley.edu/research-and-policy/adu-finance/",n:"Permit volume trends (5,911→15,571 from 2018–2019); the financing-gap argument that motivates this tool's loan modeling."},
+{t:"Reaching California's ADU Potential & Need for ADU Finance — Terner Center",u:"https://ternercenter.berkeley.edu/research-and-policy/reaching-californias-adu-potential-progress-to-date-and-the-need-for-adu-finance/",n:"Permit volume trends (5,911→15,571 from 2018–2019); the financing-gap argument that motivates this tool's loan modeling."},
 {t:"It All Adds Up: Cost of Housing Development Fees — Terner Center",u:"https://ternercenter.berkeley.edu/wp-content/uploads/pdfs/Development_Fees_Report_Final_2.pdf",n:"Per-unit fee variance across CA cities ($12K LA → $75K Fremont). Source for the wide range on the permits and impact-fee slider."},
 {t:"California Construction Cost Index (CCCI) — CA DGS",u:"https://www.dgs.ca.gov/RESD/Resources/Page-Content/Real-Estate-Services-Division-Resources-List-Folder/DGS-California-Construction-Cost-Index-CCCI",n:"Official CA construction cost tracking. Source for the 44% inflation figure (Jan 2021–Dec 2025) used to validate cost defaults."},
 {t:"IRS Pub. 925 — Passive Activity & At-Risk Rules",u:"https://www.irs.gov/publications/p925",n:"Authoritative rules for the $25K passive loss allowance, MAGI phase-out (>$100K), and suspended-loss carryforward. Informs the tax explainer."},
@@ -546,7 +645,7 @@ const SRC=[
 {t:"How Much Can I Rent My ADU For? — Maxable",u:"https://maxablespace.com/how-much-can-i-rent-my-adu-for/",n:"Cross-metro rent reference and size-to-rent scaling relationship."},
 ]},
 {cat:"Construction & Site Costs",links:[
-{t:"ADU Construction Cost California 2026 — Verified ADU",u:"https://verifiedadu.com/adu-construction-cost-california/",n:"Mid-market stick-built $/sqft ($275–300) tick mark calibration."},
+{t:"ADU Construction Cost California 2026 — Verified ADU",gone:true,u:"https://verifiedadu.com/adu-construction-cost-california/",n:"Mid-market stick-built $/sqft ($275–300) tick mark calibration."},
 {t:"Cost to Build an ADU in San Diego (2026) — SnapADU",u:"https://snapadu.com/adu-costs/",n:"$375–$600+/sqft turnkey for SD; the 80–85% vertical-build share insight used to separate structure from site work."},
 {t:"ADU Cost Los Angeles 2026 — CALI ADU",u:"https://www.cali-adu.com/blog/cost-to-build-adu/",n:"Real $471/sqft LA project example; supports the $300–400/sqft default ranges."},
 {t:"ADU Cost LA in 2026 — GatherADU",u:"https://www.gatheradu.com/blog/how-much-does-an-adu-permit-cost-in-california",n:"$240K for 600 sqft 1-BR baseline — the figure the calculator's default total is calibrated against."},
@@ -564,7 +663,7 @@ const SRC=[
 {cat:"Water, Sewer & Electrical",links:[
 {t:"2026 System Development Charges — Denver Water",u:"https://www.denverwater.org/contractors/construction-information/system-development-charges/2026",n:"Official ADU water charge inside Denver ($2,055 Jan–Jun 2026, $2,170 from July 1, 2026) — the Denver tick on the water & sewer slider."},
 {t:"Rates and Fees (Impact Fees) — Austin Water",u:"https://www.austintexas.gov/water/rates-and-fees",n:"Official water and wastewater impact fees per service unit by plat date — the Austin ticks on the water & sewer slider."},
-{t:"ADU System Development Charge Waiver — City of Portland",u:"https://www.portland.gov/zh-hans/ppd/residential-permitting/adu-sdc-huomian",n:"Portland's waiver of system development charges for qualifying ADUs — the Portland tick on the water & sewer slider."},
+{t:"ADU System Development Charge Waiver — City of Portland",u:"https://www.portland.gov/ppd/residential-permitting/adu-sdc-waiver",n:"Portland's waiver of system development charges for qualifying ADUs — the Portland tick on the water & sewer slider."},
 {t:"ADU Water, Sewer & Gas Connections — SnapADU",u:"https://snapadu.com/blog/guide-water-sewer-gas-connections-upgrades-for-adu/",n:"Hookup fee ranges by city; calibrates the $0–$30K water/sewer slider."},
 {t:"ADU Plumbing Cost Guide — Better Place",u:"https://betterplacedesignbuild.com/blog/adu-plumbing-cost/",n:"Plumbing trench/run lengths used for the +sewer-pump high-end tick."},
 {t:"Sewer Line Installation Cost 2026 — Angi",u:"https://www.angi.com/articles/how-much-does-installing-sewer-line-cost.htm",n:"National sewer-lateral cost benchmarks for non-CA metros."},
@@ -599,57 +698,61 @@ const SRC=[
 {t:"Fannie Mae Selling Guide on ADU Income — B3-3.1-08",u:"https://selling-guide.fanniemae.com/sel/b3-3.1-08/rental-income",n:"Federal underwriting guidance on counting ADU rental income in DTI calculations. Informs the financing-feasibility framing in the Summary view."},
 ]},
 {cat:"Short-Term Rental & Hybrid Strategy",links:[
-{t:"ADU Airbnb Income by City — Maxable",u:"https://maxablespace.com/adu-airbnb/",n:"STR nightly rate benchmarks by metro — informs the ADR tick marks ($75–$300/night)."},
+{t:"ADU Airbnb Income by City — Maxable",gone:true,u:"https://maxablespace.com/adu-airbnb/",n:"STR nightly rate benchmarks by metro — informs the ADR tick marks ($75–$300/night)."},
 {t:"Airbnb Host Fee Structure 2026 — Airbnb",u:"https://www.airbnb.com/help/article/1857",n:"Host-only 15% vs split-fee 3% model — used for the hosting/management cost slider."},
 {t:"STR vs LTR for ADUs — Autonomous",u:"https://www.autonomous.ai/ourblog/adu-short-term-rental",n:"Comparative net-income analysis between strategies — informs the hybrid mode blending logic."},
 {t:"Furnished Finder — Medium-Term Rental Platform",u:"https://www.furnishedfinder.com/",n:"Traveling-nurse and 30+ day rentals — reference for the medium-term alternative to STR/LTR."},
 {t:"AirDNA Market Reports — Short-Term Rental Analytics",u:"https://www.airdna.co/",n:"Per-market STR occupancy, ADR, and revenue trends. Referenced for the warning that STR supply has grown faster than demand in many markets since 2022."},
 {t:"AirDNA 2026 US Short-Term Rental Outlook Report",u:"https://www.airdna.co/outlook-report",n:"Forward ADR growth forecast: 1.5% base case (conservative), 2–3% mid-range with mix shift toward premium listings, up to 4.5% in strong event markets. Source for the nightly rate growth slider tick marks."},
 {t:"AirDNA: 2026 Will Be the Best Year to Invest in STRs Since 2021 — PR Newswire",u:"https://www.prnewswire.com/news-releases/2026-will-be-the-best-year-to-invest-in-short-term-rentals-since-2021-new-airdna-report-finds-302643393.html",n:"Confirms post-pandemic ADR normalization (2022–2023 flat to 1%) and modest 2024–2025 recovery (2.1–3%). Basis for 'Flat' and 'Conservative' tick marks on the STR nightly rate growth slider."},
-{t:"Local STR Ordinance Tracker — Granicus / Host Compliance",u:"https://hostcompliance.com/blog/",n:"Catalog of city-level STR restrictions (LA, NYC, SF, Boston, etc.). Informs the STR regulatory-risk caveat."},
+{t:"Local STR Ordinance Tracker — Granicus / Host Compliance",gone:true,u:"https://hostcompliance.com/blog/",n:"Catalog of city-level STR restrictions (LA, NYC, SF, Boston, etc.). Informs the STR regulatory-risk caveat."},
 ]},
 {cat:"Construction Timelines",links:[
 {t:"How Long Does It Take to Build an ADU? — Maxable",u:"https://maxablespace.com/how-long-does-it-take-to-build-an-adu/",n:"6–9 month typical timelines; supports the 6-month default."},
-{t:"ADU Permit Timeline California 2026 — Verified ADU",u:"https://verifiedadu.com/adu-permit-timeline-california/",n:"Permit-to-completion timing including the SB 9 60-day streamlining."},
+{t:"ADU Permit Timeline California 2026 — Verified ADU",gone:true,u:"https://verifiedadu.com/adu-permit-timeline-california/",n:"Permit-to-completion timing including the SB 9 60-day streamlining."},
 {t:"Prefab ADU Timeline: Abodu vs. Stick-Built — Abodu",u:"https://www.abodu.com/blog/how-long-does-it-take-to-build-an-adu",n:"Prefab can compress to 3–4 months; informs the 'Prefab' tick at 4mo."},
 ]},
 {cat:"Solar Loan Comparison (Origination Fee Model)",links:[
-{t:"Solar Dealer Fee Explained — EnergySage",u:"https://www.energysage.com/solar/financing/dealer-fees/",n:"10–30% dealer-fee model — the analog for the optional origination-fee toggle in the financing card."},
+{t:"Solar Loans and Dealer Fees — EnergySage",u:"https://www.energysage.com/solar/solar-loans/",n:"How solar lenders build a dealer fee into the financed price — the analog for the optional origination-fee toggle in the financing card."},
 {t:"How Solar Loans Work — SEIA",u:"https://www.seia.org/initiatives/solar-financing",n:"Structural overview of how solar lenders bake origination fees into project price — directly mirrored in the optional fee toggle."},
-{t:"Solar ABS Market Overview — KBRA",u:"https://www.kbra.com/topics/solar-abs",n:"Securitization context for why solar lenders front-load fees — informs the framing of the fee model."},
+{t:"Solar ABS Market Overview — KBRA",gone:true,u:"https://www.kbra.com/topics/solar-abs",n:"Securitization context for why solar lenders front-load fees — informs the framing of the fee model."},
 ]},
 ];
 
-// Light theme palette for consumer view
-const LT={bg:"#f8fafc",card:"#ffffff",border:"#e2e8f0",borderLight:"#f1f5f9",text:"#0f172a",body:"#475569",muted:"#64748b",mutedLight:"#94a3b8",pos:"#16a34a",posBg:"#dcfce7",info:"#2563eb",infoBg:"#dbeafe",warn:"#d97706",warnBg:"#fef3c7",neg:"#dc2626",negBg:"#fee2e2"};
-const ltCard={background:LT.card,border:"1px solid "+LT.border,borderRadius:12,boxShadow:"0 1px 3px rgba(15,23,42,0.04)"};
-
 // Shared page header for both views, so the actions sit in the same place: an optional
 // Reset, then Print, then Copy model link as the rightmost (primary) button.
-function PageHeader({dark,title,subtitle,meta,copied,onCopy,onReset,confirmReset}){
-  const btn={borderRadius:8,fontSize:13,fontWeight:600,padding:"10px 18px",cursor:"pointer",whiteSpace:"nowrap",fontFamily:"inherit",transition:"background 0.15s, border-color 0.15s"};
-  const sec=dark?{...btn,background:"transparent",border:"1px solid #30363d",color:"#c9d1d9"}:{...btn,background:LT.card,border:"1px solid "+LT.border,color:LT.body};
-  const pri=dark
-    ?{...btn,background:copied?"rgba(63,185,80,0.15)":tb,border:"1px solid "+(copied?gn:tb),color:copied?gn:"#0d1117"}
-    :{...btn,background:copied?LT.posBg:LT.info,border:"1px solid "+(copied?LT.pos:LT.info),color:copied?LT.pos:"#fff"};
-  const warn=dark?{...sec,background:"rgba(248,81,73,0.15)",border:"1px solid "+rd,color:rd}:{...sec,background:LT.negBg,border:"1px solid "+LT.neg,color:LT.neg};
-  return(<div style={{marginBottom:26,display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:16,flexWrap:"wrap"}}>
+function PageHeader({title,subtitle,meta,copied,onCopy,onReset,confirmReset}){
+  const btn={borderRadius:8,fontSize:13.5,fontWeight:600,padding:"9px 16px",cursor:"pointer",whiteSpace:"nowrap",fontFamily:"inherit",transition:"background 0.15s, border-color 0.15s"};
+  const sec={...btn,background:LT.card,border:"1px solid "+LT.line,color:LT.body};
+  const pri={...btn,background:copied?LT.posBg:LT.info,border:"1px solid "+(copied?LT.pos:LT.info),color:copied?LT.pos:"#fff"};
+  const warn={...sec,background:LT.negBg,border:"1px solid "+LT.neg,color:LT.neg};
+  return(<div style={{marginBottom:22,display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:16,flexWrap:"wrap"}}>
     <div style={{flex:"1 1 320px",minWidth:0}}>
-      <h1 style={{fontFamily:"'Fraunces',serif",fontSize:30,fontWeight:700,margin:"0 0 6px",letterSpacing:"-0.02em",color:dark?"#e6edf3":LT.text}}>{title}</h1>
-      <p style={{color:dark?"#8b949e":LT.body,fontSize:14,margin:0,lineHeight:1.5}}>{subtitle}</p>
-      {meta&&<p style={{color:dark?"#8b949e":LT.muted,fontSize:12.5,margin:"6px 0 0",lineHeight:1.5}}>{meta}</p>}
+      <h1 style={{fontFamily:HF,fontSize:"clamp(26px, 4vw, 34px)",lineHeight:1.15,fontWeight:700,margin:"0 0 6px",letterSpacing:"-0.02em",color:LT.text,textWrap:"balance"}}>{title}</h1>
+      <p style={{color:LT.body,fontSize:15,margin:0,lineHeight:1.5}}>{subtitle}</p>
+      {meta&&<p style={{color:LT.muted,fontSize:13.5,margin:"6px 0 0",lineHeight:1.5}}>{meta}</p>}
     </div>
-    <div className="no-print" style={{display:"flex",gap:8,flexShrink:0,flexWrap:"wrap",marginLeft:"auto"}}>
+    <div className="no-print" style={{display:"flex",gap:8,flexWrap:"wrap"}}>
       {onReset&&<button type="button" onClick={onReset} style={confirmReset?warn:sec}>{confirmReset?"Click again to confirm":"Reset all"}</button>}
       <button type="button" onClick={()=>window.print()} style={sec}>Print / Save as PDF</button>
       <button type="button" onClick={onCopy} style={pri}>{copied?"Model link copied ✓":"Copy model link"}</button>
     </div>
   </div>);
 }
+// Always-visible bar: switch views, and (on wide screens, in the Full model) jump between sections.
+const SECTIONS=[["costs","Costs"],["financing","Financing"],["revenue","Revenue"],["taxes","Taxes"],["value","Value"]];
+function TopBar({view,setView,jump}){
+  const tab=(v,label)=>{const on=view===v;return(<button type="button" role="tab" aria-selected={on} onClick={()=>setView(v)} style={{padding:"7px 18px",borderRadius:7,border:"none",cursor:"pointer",fontFamily:"inherit",fontSize:13.5,fontWeight:600,whiteSpace:"nowrap",background:on?LT.info:"transparent",color:on?"#fff":LT.muted,transition:"background 0.15s"}}>{label}</button>)};
+  return(<div className="topbar no-print"><div className="topbar-in">
+    <span className="brand"><svg width="22" height="20" viewBox="0 0 32 28" aria-hidden="true"><path d="M2 14 10 4l8 10v12H2z" fill={LT.info}/><path d="M18 18l6-7 6 7v8H18z" fill="#7fa6cb"/></svg>ADU Calculator</span>
+    <div role="tablist" aria-label="View mode" style={{display:"flex",gap:3,padding:3,borderRadius:10,background:LT.borderLight,border:"1px solid "+LT.border}}>{tab("internal","Full model")}{tab("consumer","Summary")}</div>
+    {view==="internal"&&<nav className="jump" aria-label="Jump to section">{SECTIONS.map(([k,l])=><button key={k} type="button" onClick={()=>jump(k)}>{l}</button>)}</nav>}
+  </div></div>);
+}
 
 // Print-only report: a formal, letter-size readout of the scenario. Screens never see it;
 // printing from either view produces it instead of the interactive page.
-const fShort=n=>{const a=Math.abs(n),s=n<0?"−":"";return a>=1e6?s+"$"+(a/1e6).toFixed(2)+"M":a>=1000?s+"$"+(a/1000).toFixed(a>=100000?0:1)+"k":s+"$"+Math.round(a)};
+const fShort=n=>{const a=Math.abs(n),s=n<0?"−":"";return a>=999500?s+"$"+(a/1e6).toFixed(2)+"M":a>=1000?s+"$"+(a/1000).toFixed(a>=100000?0:1)+"k":s+"$"+Math.round(a)};
 // Accounting style for tables: negatives in parentheses, zero as a dash, no dollar signs (stated in the caption).
 const fAcct=n=>{const r=Math.round(n)||0;return r===0?"—":r<0?"("+Math.abs(r).toLocaleString()+")":r.toLocaleString()};
 const RP={ink:"#0f172a",body:"#334155",muted:"#64748b",rule:"#cbd5e1",faint:"#e2e8f0",band:"#f1f5f9",accent:"#1e3a5f",pos:"#15803d",neg:"#b91c1c"};
@@ -665,7 +768,7 @@ function PrintReport({rep}){
   </tbody></table>);
   const kpis=[
     ["Total project cost",fD(rep.total),"Likely "+fShort(rep.costRange.lo)+"–"+fShort(rep.costRange.hi)+" as built"],
-    ["Monthly loan payment",rep.loanAmt>0?fD(rep.loanPmt):"None",rep.loanAmt>0?rep.rate.toFixed(2).replace(/0$/,"")+"% · "+rep.term+" years":"No loan"],
+    ["Monthly loan payment",rep.loanAmt>0?fD(rep.loanPmt):"None",rep.loanAmt>0?fRate(rep.rate)+"% · "+rep.term+" years":"No loan"],
     ["Year-1 cash flow",(cm.bars[0].net>=0?"+":"")+fD(cm.bars[0].net)+"/mo","Average month"+(rep.loanAmt>0&&rep.incomeTax>0?", after loan and tax":rep.loanAmt>0?", after loan payment":rep.incomeTax>0?", after tax":", after expenses")],
     ["Cash-flow positive",cm.cfPlus<=0?"Day one":fYr(cm.cfPlus)+(cm.cfAtTerm?"*":""),"From project start"],
     ["Payback",cm.po===0?"Immediate":fYr(cm.po),"All cash invested returned"],
@@ -717,7 +820,7 @@ function PrintReport({rep}){
         <div style={{fontSize:9,color:RP.muted,marginTop:4}}>Likely final cost {fD(rep.costRange.lo)}–{fD(rep.costRange.hi)} (80% range; {rep.costRange.note}). {rep.loanAmt>0?fD(rep.cashDownAmt)+" down, "+fD(rep.loanAmt)+" financed.":"Paid in cash."}</div>
         <H2>Return Summary{rep.loanAmt>0?" at Loan Payoff":" After "+rep.evalYrs+" Years"}</H2>
         <KV rows={[...ledger.map(([k,v])=>[k,(Math.round(v)>0?"+":"")+fD(v)]),["Total return",(cm.ret>=0?"+":"")+fD(cm.ret),true]]}/>
-        <div style={{fontSize:9,color:RP.muted,marginTop:4}}>{cm.roi===null?"":cm.roi.toFixed(1)+"%/yr compound on the "+fD(rep.total)+" project cost"}{cm.roiCash!==null&&rep.loanAmt>0?"; "+cm.roiCash.toFixed(1)+"%/yr on the "+fD(rep.cashDownAmt)+" invested":""}. Afterward the ADU nets about {fD(cm.postLoan.net)}/mo, growing with rent.</div>
+        <div style={{fontSize:9,color:RP.muted,marginTop:4}}>{cm.roi===null?"":cm.roi.toFixed(1)+"%/yr compound on the "+fD(rep.total)+" project cost"}. Afterward the ADU nets about {fD(cm.postLoan.net)}/mo, growing with rent.</div>
       </div>
       <div>
         <H2>Financing</H2>
@@ -740,12 +843,13 @@ function PrintReport({rep}){
       <H2>Net Equity Over Time</H2>
       <div style={{fontSize:9.5,color:RP.body,marginBottom:4}}>Estimated ADU value, minus loan balance, plus cash position.{rep.buildMonths>0?" The ADU is valued at $0 until it's finished (shaded build period), since a half-built ADU can't be rented or appraised the normal way.":""}</div>
       <TimeChart pts={cm.pts} height={210} band={rep.buildMonths>0?{to:rep.buildMonths/12,label:"Building — not valued yet"}:null} ariaLabel="Net equity by year"
-        series={[{key:"tot",color:RP.accent,width:2.5},{key:"value",color:"#b45309",dash:"2,4",opacity:0.8},{key:"loanNeg",color:"#b91c1c",dash:"4,3",opacity:0.7},{key:"cash",color:"#15803d",dash:"4,3",opacity:0.8}]}
+        series={[{key:"tot",color:RP.accent,width:2.5},{key:"value",color:CH.value,dash:"2,4"},{key:"loanNeg",color:CH.loan,dash:"9,4"},{key:"cash",color:CH.cash,dash:"4,3"}]}
         area={{pos:RP.accent,neg:RP.accent}} vlines={rep.loanAmt>0?[{x:cm.loanEndYr,label:"Loan paid off"}]:[]} tooltip={()=>null}/>
       <div style={{display:"flex",gap:16,fontSize:9,color:RP.muted,marginTop:2}}>
-        {[["Net equity",RP.accent,"solid"],["ADU value","#b45309","dotted"],["Loan balance","#b91c1c","dashed"],["Cash position","#15803d","dashed"]].map(([l,c,s])=><span key={l}><span style={{display:"inline-block",width:16,borderTop:"2px "+s+" "+c,verticalAlign:"middle",marginRight:4}}/>{l}</span>)}
+        {[["Net equity",RP.accent,"solid"],["ADU value",CH.value,"dotted"],["Loan balance",CH.loan,"dashed"],["Cash position",CH.cash,"dashed"]].map(([l,c,s])=><span key={l}><span style={{display:"inline-block",width:16,borderTop:"2px "+s+" "+c,verticalAlign:"middle",marginRight:4}}/>{l}</span>)}
       </div>
 
+      {cm.irr&&<div style={{breakInside:"avoid"}}><H2>Internal Rate of Return</H2><IrrTable irr={cm.irr} isCash={rep.loanAmt<=0} print/><div style={{fontSize:9,color:RP.muted,marginTop:4}}>Compound yearly return on the owner's own cash (down payment, build-period interest and any monthly shortfalls), if sold after that many years of renting. After {cm.sale.costPct}% selling costs{rep.incomeTax>0?" and income tax":"; income tax not modeled"}; before capital gains tax.</div></div>}
       <H2>Stress Tests</H2>
       <table style={{width:"100%",borderCollapse:"collapse"}}>
         <thead><tr>{["Scenario","Cash-flow positive","Payback","Total return","vs. base"].map((h,i)=><th key={h} style={{...th,textAlign:i?"right":"left"}}>{h}</th>)}</tr></thead>
@@ -757,8 +861,8 @@ function PrintReport({rep}){
           <td style={{...td,color:i===0?RP.muted:RP.neg}}>{i===0?"—":fShort(t.ret-cm.stress[0].ret)}</td>
         </tr>))}</tbody>
       </table>
-      {rep.cmp&&<div style={{breakInside:"avoid"}}><H2>Financing Options Compared</H2><FinCompareTable cols={rep.cmp} theme="print"/><div style={{fontSize:9,color:RP.muted,marginTop:4}}>Same project, different financing; best figure per row highlighted. Rates are estimates — confirm with lenders.</div></div>}
       <div style={{fontSize:9,color:RP.muted,marginTop:4}}>Each test changes one assumption and holds the rest.{cm.stress.some(t=>t.cfAtTerm)?" * Positive only once the loan is paid off.":""}</div>
+      {rep.cmp&&<div style={{breakInside:"avoid"}}><H2>Financing Options Compared</H2><FinCompareTable cols={rep.cmp} theme="print"/><div style={{fontSize:9,color:RP.muted,marginTop:4}}>Same project, different financing; best figure per row highlighted. Rates are estimates — confirm with lenders.</div></div>}
     </div>
 
     {/* PAGE 3 — annual projection and notes */}
@@ -824,33 +928,31 @@ const HOOKUP_TICKS={
     note:"Portland waives system development charges for qualifying ADUs. Conditions apply — confirm eligibility with Portland Permitting & Development."},
 };
 const PSF_RANGE={detached:[350,600],prefab:[300,550],garage:[150,300],attached:[300,550],jadu:[100,250]};
-const WF_COLORS={dark:["#58a6ff","#3fb950","#a371f7","#d29922","#f0883e","#f85149"],light:["#2563eb","#16a34a","#7c3aed","#d97706","#ea580c","#dc2626"]};
 // "Where the money goes": each cost step as a bar starting where the previous one ended, then the
 // total — plus an all-in $/sq ft check against the typical range for the project type.
-function CostWaterfall({steps,total,buildTotal,sqft,ptypeKey,typeNoun,dark,range}){
-  const c=dark?{text:"#c9d1d9",muted:"#8b949e",track:"#0d1117",rule:"#21262d",strong:"#e6edf3",ok:gn,warn:yl}:{text:LT.body,muted:LT.muted,track:LT.borderLight,rule:LT.borderLight,strong:LT.text,ok:LT.pos,warn:LT.warn};
-  const pal=WF_COLORS[dark?"dark":"light"];
+function CostWaterfall({steps,total,buildTotal,sqft,ptypeKey,typeNoun,range}){
+  const c={text:LT.body,muted:LT.muted,track:LT.borderLight,rule:LT.border,strong:LT.text,ok:LT.pos,warn:LT.warn};
   const shown=steps.filter(s=>s.amt>0);
   let cum=0;
   const psf=sqft>0?buildTotal/sqft:0,[lo,hi]=PSF_RANGE[ptypeKey]||PSF_RANGE.detached;
   const verdict=psf<lo?"below":psf>hi?"above":"within";
   const row=(label,left,width,color,amt,bold,key)=>(
-    <div key={key} style={{display:"grid",gridTemplateColumns:"minmax(110px,170px) 1fr 84px",alignItems:"center",gap:10,padding:"4px 0"}}>
-      <span style={{fontSize:12,color:bold?c.strong:c.text,fontWeight:bold?600:400}}>{label}</span>
+    <div key={key} className="wf-row">
+      <span style={{fontSize:13,color:bold?c.strong:c.text,fontWeight:bold?600:400}}>{label}</span>
       <span style={{position:"relative",height:16,background:c.track,borderRadius:3}}>
-        <span style={{position:"absolute",left:left+"%",width:Math.max(width,0.6)+"%",top:0,bottom:0,background:color,borderRadius:3,opacity:bold?1:0.85}}/>
+        <span style={{position:"absolute",left:left+"%",width:Math.max(width,0.6)+"%",top:0,bottom:0,background:color,borderRadius:3,opacity:1}}/>
       </span>
-      <span style={{fontFamily:"'Fraunces',serif",fontSize:13.5,fontWeight:bold?700:600,color:c.strong,textAlign:"right"}}>{fD(amt)}</span>
+      <span style={{fontFamily:NF,fontSize:13.5,fontWeight:bold?700:600,color:c.strong,textAlign:"right"}}>{fD(amt)}</span>
     </div>);
   return(<div>
-    {shown.map((s,i)=>{const r=row(s.label,cum/total*100,s.amt/total*100,pal[steps.indexOf(s)%pal.length],s.amt,false,s.label);cum+=s.amt;return r})}
-    <div style={{borderTop:"1px solid "+c.rule,marginTop:4}}>{row("Total project cost",0,100,dark?"#6e7681":"#475569",total,true,"total")}</div>
-    {range&&<div style={{fontSize:12,color:c.text,marginTop:6,lineHeight:1.5}}>Likely final cost: <strong style={{color:c.strong}}>{fD(range.lo)}–{fD(range.hi)}</strong> <span style={{color:c.muted}}>(80% range; {range.note})</span></div>}
-    <div style={{fontSize:12,color:c.text,marginTop:10,lineHeight:1.5}}>
+    {shown.map((s,i)=>{const r=row(s.label,cum/total*100,s.amt/total*100,"#5b8fc2",s.amt,false,s.label);cum+=s.amt;return r})}
+    <div style={{borderTop:"1px solid "+c.rule,marginTop:4}}>{row("Total project cost",0,100,LT.info,total,true,"total")}</div>
+    {range&&<div style={{fontSize:13,color:c.text,marginTop:6,lineHeight:1.5}}>Likely final cost: <strong style={{color:c.strong}}>{fD(range.lo)}–{fD(range.hi)}</strong> <span style={{color:c.muted}}>(80% range; {range.note})</span></div>}
+    <div style={{fontSize:13,color:c.text,marginTop:10,lineHeight:1.5}}>
       All-in build cost: <strong style={{color:c.strong}}>{fD(psf)}/sq ft</strong>{" — "}
       <span style={{color:verdict==="within"?c.ok:c.warn}}>{verdict==="within"?"within":verdict==="above"?"above":"below"} the typical {fD(lo)}–{fD(hi)}/sq ft for a {typeNoun}</span>
       {verdict==="above"?". Check the $/sq ft and site costs — or local pricing may simply run higher.":verdict==="below"?". Make sure nothing is missing.":"."}
-      <IT align="left" text={"Build cost (structure, site work, fees, contingency and builder margin, before any loan fee) divided by the ADU's size. The typical range is a rough 2025–2026 figure for this project type, mostly from California builder pricing — a sanity check only; it isn't used in any calculation."}/>
+      <IT text={"Build cost (structure, site work, fees, contingency and builder margin, before any loan fee) divided by the ADU's size. The typical range is a rough 2025–2026 figure for this project type, mostly from California builder pricing — a sanity check only; it isn't used in any calculation."}/>
     </div>
   </div>);
 }
@@ -867,30 +969,35 @@ const CMP_ROWS=[
   {k:"net15",label:"Net position at 15 years",better:"high",fmt:v=>(v>=0?"+":"")+fShort(v)},
   {k:"net30",label:"Net position at 30 years",better:"high",fmt:v=>(v>=0?"+":"")+fShort(v)},
 ];
+// Shown when IRR is on; its horizon is the sale year, so the label depends on the model.
+const irrRow=y=>({k:"irr",label:"IRR if sold after "+y+" years",better:"high",rank:irrRank,fmt:fIrr});
 function bestIdx(cols,row){
-  const vals=cols.map(c=>c[row.k]);if(vals.every(v=>v===vals[0]))return-1;
+  const vals=cols.map(c=>row.rank?row.rank(c[row.k]):c[row.k]);if(vals.some(Number.isNaN)||vals.every(v=>v===vals[0]))return-1;
   const target=row.better==="low"?Math.min(...vals):Math.max(...vals);return vals.indexOf(target);
 }
-// theme: "dark" (Full model), "light" (Summary), "print" (report).
+// theme: "print" for the report; the screen style otherwise.
 function FinCompareTable({cols,theme}){
-  const T=theme==="dark"?{text:"#c9d1d9",muted:"#8b949e",strong:"#e6edf3",rule:"#21262d",best:"rgba(63,185,80,0.14)",bestText:gn,font:12}
-    :theme==="light"?{text:LT.body,muted:LT.muted,strong:LT.text,rule:LT.borderLight,best:LT.posBg,bestText:LT.pos,font:12.5}
-    :{text:RP.body,muted:RP.muted,strong:RP.ink,rule:RP.faint,best:"#e8f5ec",bestText:RP.pos,font:9.5};
+  const T=theme==="print"?{text:RP.body,muted:RP.muted,strong:RP.ink,rule:RP.faint,best:"#e8f5ec",bestText:RP.pos,font:9.5}
+    :{text:LT.body,muted:LT.muted,strong:LT.text,rule:LT.border,best:LT.posBg,bestText:LT.pos,font:13};
   const th={textAlign:"right",padding:"6px 8px",fontSize:T.font-1,color:T.strong,fontWeight:700,verticalAlign:"bottom",borderBottom:"1.5px solid "+(theme==="print"?RP.ink:T.rule)};
   const td={textAlign:"right",padding:"6px 8px",fontSize:T.font,color:T.text,borderBottom:"1px solid "+T.rule,whiteSpace:"nowrap",fontVariantNumeric:"tabular-nums"};
   return(<div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",minWidth:cols.length*96+130}}>
-    <thead><tr><th style={{...th,textAlign:"left"}}/>{cols.map(c=><th key={c.key} style={th}>{c.name}<div style={{fontWeight:400,color:T.muted,fontSize:T.font-2}}>{c.down>=100?"All cash":c.rate+"% · "+c.term+" yr"+(c.down>0?" · "+c.down+"% down":"")}{c.fee>0?" · "+c.fee+"% fee":""}</div></th>)}</tr></thead>
-    <tbody>{CMP_ROWS.map(row=>{const b=bestIdx(cols,row);return(<tr key={row.k}>
+    <thead><tr><th style={{...th,textAlign:"left"}}/>{cols.map(c=><th key={c.key} style={th}>{c.name}<div style={{fontWeight:400,color:T.muted,fontSize:T.font-2}}>{c.down>=100?"All cash":fRate(c.rate)+"% · "+c.term+" yr"+(c.down>0?" · "+c.down+"% down":"")}{c.fee>0?" · "+c.fee+"% fee":""}</div></th>)}</tr></thead>
+    <tbody>{[...CMP_ROWS,...(cols[0]?.irr?[irrRow(cols[0].irrYr)]:[])].map(row=>{const b=bestIdx(cols,row);return(<tr key={row.k}>
       <td style={{...td,textAlign:"left",color:T.muted}}>{row.label}</td>
       {cols.map((c,i)=><td key={c.key} style={{...td,background:i===b?T.best:"transparent",color:i===b?T.bestText:T.text,fontWeight:i===b?700:400}}>{row.fmt(c[row.k])}</td>)}
     </tr>)})}</tbody>
   </table></div>);
 }
 // Editable inputs for one alternative column (Full model).
+// Typing is applied as soon as it's a valid figure and only pulled into range on blur, so "15" can be
+// typed into a 5–20 box without the "1" being bumped to 5 first.
 function CmpNum({value,onChange,lo,hi,step,label,suffix}){
-  return(<label style={{display:"flex",flexDirection:"column",gap:3,fontSize:10.5,color:"#8b949e"}}>{suffix}
-    <input type="number" aria-label={label} value={value} min={lo} max={hi} step={step} onChange={e=>{const n=parseFloat(e.target.value);if(Number.isFinite(n))onChange(Math.min(hi,Math.max(lo,n)))}}
-      style={{width:"100%",boxSizing:"border-box",padding:"4px 6px",background:"#0d1117",border:"1px solid #30363d",borderRadius:5,color:"#e6edf3",fontSize:12,textAlign:"right",fontFamily:"inherit"}}/>
+  const[txt,setTxt]=useState(null);
+  const commit=()=>{const n=parseFloat(txt);if(Number.isFinite(n))onChange(Math.min(hi,Math.max(lo,n)));setTxt(null)};
+  return(<label style={{display:"flex",flexDirection:"column",gap:3,fontSize:12,color:LT.muted}}>{suffix}
+    <input type="number" aria-label={label} value={txt??value} min={lo} max={hi} step={step} onChange={e=>{setTxt(e.target.value);const n=parseFloat(e.target.value);if(n>=lo&&n<=hi)onChange(n)}} onFocus={e=>e.target.select()} onBlur={commit} onKeyDown={e=>{if(e.key==="Enter")e.target.blur()}}
+      style={{width:"100%",boxSizing:"border-box",padding:"4px 6px",background:LT.bg,border:"1px solid "+LT.line,borderRadius:5,color:LT.text,fontSize:13,textAlign:"right",fontFamily:"inherit"}}/>
   </label>);
 }
 function FinCompare({state,set,cols}){
@@ -899,10 +1006,10 @@ function FinCompare({state,set,cols}){
     {state.cmpOn&&(<div style={nested}>
       <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,190px),1fr))",gap:10}}>
         {CMP_ALTS.map(a=>{const on=state["cmp"+a+"On"];return(
-          <div key={a} style={{...card,background:"#0d1117",padding:"10px 12px",opacity:on?1:0.55}}>
-            <label style={{display:"flex",alignItems:"center",gap:6,fontSize:11,color:"#8b949e",marginBottom:6}}><input type="checkbox" checked={on} onChange={()=>set("cmp"+a+"On")(!on)}/>Option {a}</label>
+          <div key={a} style={{...card,background:LT.bg,padding:"10px 12px",opacity:on?1:0.55}}>
+            <label style={{display:"flex",alignItems:"center",gap:6,fontSize:12,color:LT.muted,marginBottom:6}}><input type="checkbox" checked={on} onChange={()=>set("cmp"+a+"On")(!on)}/>Option {a}</label>
             <input type="text" aria-label={"Option "+a+" name"} value={state["cmp"+a+"Name"]} onChange={e=>set("cmp"+a+"Name")(e.target.value.slice(0,40))} disabled={!on}
-              style={{width:"100%",boxSizing:"border-box",padding:"5px 8px",background:"#161b22",border:"1px solid #30363d",borderRadius:5,color:"#e6edf3",fontSize:12.5,fontWeight:600,fontFamily:"inherit",marginBottom:8}}/>
+              style={{width:"100%",boxSizing:"border-box",padding:"5px 8px",background:LT.card,border:"1px solid "+LT.line,borderRadius:5,color:LT.text,fontSize:13.5,fontWeight:600,fontFamily:"inherit",marginBottom:8}}/>
             {on&&<div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:6}}>
               <CmpNum label={"Option "+a+" rate"} value={state["cmp"+a+"Rate"]} onChange={set("cmp"+a+"Rate")} lo={0} hi={25} step={0.125} suffix="Rate %"/>
               <CmpNum label={"Option "+a+" term"} value={state["cmp"+a+"Term"]} onChange={v=>set("cmp"+a+"Term")(Math.round(v))} lo={5} hi={20} step={1} suffix="Term (years)"/>
@@ -911,43 +1018,83 @@ function FinCompare({state,set,cols}){
             </div>}
           </div>)})}
       </div>
-      <div style={{fontSize:11,color:yl,margin:"8px 0 10px",lineHeight:1.45}}>Example rates — replace them with real quotes. "Fees" are closing costs or a loan fee as a share of the build cost, added to the amount financed. Construction interest uses the setting above for every option.</div>
-      <FinCompareTable cols={cols} theme="dark"/>
+      <div style={{fontSize:12,color:yl,margin:"8px 0 10px",lineHeight:1.45}}>Example rates — replace them with real quotes. "Fees" are closing costs or a loan fee as a share of the build cost, added to the amount financed. Construction interest uses the setting above for every option.</div>
+      <FinCompareTable cols={cols}/>
     </div>)}
+  </div>);
+}
+
+// Internal rate of return, shown in the Full model's results and on the Summary. Both read the same
+// sale year and selling costs as "What if you sold?", so the two can't disagree.
+function IrrTable({irr,isCash,print}){
+  const T=print?{font:9.5,text:RP.ink,muted:RP.muted,rule:RP.faint,on:RP.band,pad:"4px 4px"}:{font:13,text:LT.text,muted:LT.muted,rule:LT.border,on:LT.infoBg,pad:"7px 6px"};
+  const td={padding:T.pad,fontSize:T.font,textAlign:"right",whiteSpace:"nowrap",fontVariantNumeric:"tabular-nums",borderBottom:"1px solid "+T.rule};
+  const on=r=>r.y===irr.years?{background:T.on,fontWeight:700}:{};
+  const line=(label,k)=>(<tr><td style={{...td,textAlign:"left",color:T.muted,whiteSpace:"normal"}}>{label}</td>{irr.rows.map(r=><td key={r.y} style={{...td,color:T.text,...on(r)}}>{fIrr(r[k]).replace("/yr","")}</td>)}</tr>);
+  return(<div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse"}}>
+    <thead><tr><th style={{...td,textAlign:"left",color:T.muted,fontWeight:500}}>Sold after</th>{irr.rows.map(r=><th key={r.y} style={{...td,color:T.muted,fontWeight:500,...on(r)}}>{r.y} yr</th>)}</tr></thead>
+    <tbody>{line(isCash?"Your cash":"Your cash, with the loan","you")}{!isCash&&line("No loan (all cash)","proj")}</tbody>
+  </table></div>);
+}
+const irrHelp="The internal rate of return (IRR) is the yearly rate your own money earns, counting when each dollar goes in and comes out: the down payment, interest during the build, every month you cover a shortfall, every month the ADU pays you, and the sale at the end.\n\nIt's the figure to set against other uses of the same money, like paying down a mortgage or an index fund.\n\nAn IRR needs an end point, so it assumes the ADU's share of the home is sold in the year you pick.";
+function IrrCard({irr,setYear,isCash,rate,sellCost,taxed,wide}){
+  const id=useId(),{you,proj}=irr.rows.find(r=>r.y===irr.years),p=irr.sale.proceeds;
+  const big=(label,x,main)=>(<div>
+    <div style={{fontSize:12.5,color:LT.muted,fontWeight:500,marginBottom:3}}>{label}</div>
+    <div style={{fontFamily:HF,fontSize:main?30:22,fontWeight:700,lineHeight:1.15,color:!main?LT.body:x.why==="loss"||x.irr<0?LT.neg:x.why==="many"?LT.text:LT.pos}}>{fIrr(x)}</div>
+  </div>);
+  const diff=you.irr!==null&&proj.irr!==null?you.irr-proj.irr:null;
+  return(<div style={{...card,padding:wide?"22px 26px":"18px 22px",marginBottom:wide?20:12}}>
+    <h3 style={{margin:"0 0 10px",fontFamily:HF,fontSize:wide?18:16,fontWeight:600,color:LT.text}}>Return on your money (IRR)<IT text={irrHelp}/></h3>
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:10,fontSize:13,color:LT.body}}>
+      <span id={id}>If you sold after</span><strong style={{color:LT.text}}>{irr.years} year{irr.years===1?"":"s"} of renting</strong>
+    </div>
+    <Range aria-labelledby={id} aria-valuetext={irr.years+" years of renting"} min={1} max={30} step={1} value={irr.years} onChange={setYear}/>
+    <div style={{display:"flex",alignItems:"flex-end",gap:"12px 32px",flexWrap:"wrap",margin:"12px 0 10px"}}>
+      {big("Your own cash earns",you,true)}
+      {!isCash&&big("Same ADU with no loan",proj,false)}
+    </div>
+    <p style={{margin:"0 0 12px",fontSize:13,lineHeight:1.55,color:LT.body}}>
+      {you.why==="none"?<>You'd never put in a dollar of your own, so there's no rate to work out. You'd come away with {fD(you.got)}.</>
+        :<>You'd put in {fD(you.put)}{isCash?"":" along the way"}{p<0?<>, including {fD(-p)} because the sale wouldn't cover what's owed</>:""}, and get back {fD(you.got)}{p<=0?"":you.got-p<1?", all of it from the sale":<>, {fD(p)} of it from the sale</>}. That's {(you.got/you.put).toFixed(2)}× your money.</>}
+      {diff!==null&&Math.abs(diff)>=0.1&&<> The {fRate(rate)}% loan {diff>0?"raises":"lowers"} your return: without one, this ADU earns {fIrr(proj)}.</>}
+    </p>
+    <IrrTable irr={irr} isCash={isCash}/>
+    <div style={{fontSize:12,color:LT.muted,marginTop:9,lineHeight:1.5}}>Compound yearly rates from project start, after {sellCost}% selling costs{taxed?" and income tax":"; income tax isn't modeled"}. Capital gains tax isn't included.</div>
   </div>);
 }
 
 // Quick-pick buttons under a Summary slider.
 function Presets({value,onPick,options}){
   return(<div className="no-print" style={{display:"flex",gap:6,marginTop:8,flexWrap:"wrap"}}>
-    {options.map(([v,l])=>(<button key={v} type="button" onClick={()=>onPick(v)} style={{padding:"4px 10px",borderRadius:6,fontSize:11,fontWeight:value===v?600:500,cursor:"pointer",userSelect:"none",border:"1px solid "+(value===v?LT.info:LT.border),background:value===v?LT.info:LT.card,color:value===v?LT.card:LT.body,transition:"all 0.15s",fontFamily:"inherit"}}>{l}</button>))}
+    {options.map(([v,l])=>(<button key={v} type="button" onClick={()=>onPick(v)} style={{padding:"4px 10px",borderRadius:6,fontSize:12,fontWeight:value===v?600:500,cursor:"pointer",userSelect:"none",border:"1px solid "+(value===v?LT.info:LT.border),background:value===v?LT.info:LT.card,color:value===v?LT.card:LT.body,transition:"all 0.15s",fontFamily:"inherit"}}>{l}</button>))}
   </div>);
 }
-const fieldLabel={fontSize:11,color:LT.muted,textTransform:"uppercase",letterSpacing:"0.07em",fontWeight:600,marginBottom:5};
-const fieldValue={fontFamily:"'Fraunces',serif",fontSize:17,fontWeight:600,color:LT.text,whiteSpace:"nowrap"};
-const fieldNote={fontSize:11.5,color:LT.muted,marginTop:8,lineHeight:1.5};
+const fieldLabel={fontSize:12,color:LT.muted,fontWeight:600,marginBottom:5};
+const fieldValue={fontFamily:NF,fontSize:17,fontWeight:600,color:LT.text,whiteSpace:"nowrap"};
+const fieldNote={fontSize:12.5,color:LT.muted,marginTop:8,lineHeight:1.5};
 
 function ConsumerView({cm,origFeeOn,setOrigFeeOn,costRange,preparedFor,preparedBy,cmpCols,verdict,saleOn,setSaleOn,saleYear,setSaleYear,rentY1,unitNoun,grm,assetCost,origFeeAmt,origFee,costSteps,ptypeKey,total,loanPmt,loanAmt,cashDownAmt,rate,term,setTerm,horizon,setHorizon,growth,buildMonths,sqft,utype,isSTR,hasCustom,customName,cashDown,setCashDown,incomeTax,customRent,setCustomRent,setCustomName,sizeAnchor,rentLo,rentHi,copied,copyShare}){
   const[barYear,setBarYear]=useState(1);const[showParts,setShowParts]=useState(true);
   const[showMethod,setShowMethod]=useState(false);
-  const fK2=n=>{const a=Math.abs(n),s=n<0?"−":"";return a>=1000000?s+"$"+(a/1000000).toFixed(1)+"M":a>=1000?s+"$"+Math.round(a/1000)+"k":s+"$"+Math.round(a)};
+  const fK2=n=>{const a=Math.abs(n),s=n<0?"−":"";return a>=999500?s+"$"+(a/1000000).toFixed(1)+"M":a>=1000?s+"$"+Math.round(a/1000)+"k":s+"$"+Math.round(a)};
 
   return(<>
     <PageHeader title="Your ADU Investment Summary" copied={copied} onCopy={copyShare}
       meta={(preparedFor||preparedBy)?<>{preparedFor&&<>Prepared for <strong style={{color:LT.body}}>{preparedFor}</strong></>}{preparedFor&&preparedBy?" · ":""}{preparedBy&&<>Prepared by <strong style={{color:LT.body}}>{preparedBy}</strong></>}</>:null}
-      subtitle={sqft+" sq ft "+utype.toLowerCase()+" "+unitNoun+" · "+(origFeeAmt>0?fD(assetCost)+" to build + "+fD(origFeeAmt)+" loan fee = "+fD(total)+" project":fD(total)+" project")+" · "+(loanAmt>0?rate.toFixed(1)+"% / "+term+"-year financing"+(cashDownAmt>0?" · "+fD(cashDownAmt)+" down":""):"paid in cash")}/>
+      subtitle={sqft+" sq ft "+utype.toLowerCase()+" "+unitNoun+" · "+(origFeeAmt>0?fD(assetCost)+" to build + "+fD(origFeeAmt)+" loan fee = "+fD(total)+" project":fD(total)+" project")+" · "+(loanAmt>0?fRate(rate)+"% / "+term+"-year financing"+(cashDownAmt>0?" · "+fD(cashDownAmt)+" down":""):"paid in cash")}/>
     {/* THE SHORT ANSWER — the verdict first, before any inputs */}
     {verdict&&(
       <div style={{...ltCard,padding:"20px 24px",marginBottom:16,borderLeft:"4px solid "+(cm.ret>=0?LT.pos:LT.neg)}}>
-        <div style={{fontSize:11,color:LT.muted,textTransform:"uppercase",letterSpacing:"0.08em",fontWeight:600,marginBottom:8}}>The short answer</div>
-        <p style={{margin:0,fontFamily:"'Fraunces',serif",fontSize:19,fontWeight:500,lineHeight:1.45,color:LT.text}}>{verdict}</p>
-        <div style={{fontSize:12.5,color:LT.muted,marginTop:8}}>Project cost estimate {fD(total)} — likely {fD(costRange.lo)}–{fD(costRange.hi)} as built (80% range; {costRange.note}).</div>
+        <div style={{fontSize:12,color:LT.muted,fontWeight:600,marginBottom:8}}>The short answer</div>
+        <p style={{margin:0,fontFamily:HF,fontSize:19,fontWeight:500,lineHeight:1.45,color:LT.text}}>{verdict}</p>
+        <div style={{fontSize:13.5,color:LT.muted,marginTop:8}}>Project cost estimate {fD(total)} — likely {fD(costRange.lo)}–{fD(costRange.hi)} as built (80% range; {costRange.note}).</div>
       </div>
     )}
 
     {/* YOUR SCENARIO — the few inputs a homeowner adjusts, in one card */}
     <div style={{...ltCard,padding:"18px 22px",marginBottom:20}}>
-      <div style={{fontSize:11,color:LT.muted,textTransform:"uppercase",letterSpacing:"0.08em",fontWeight:600,marginBottom:14}}>Your scenario</div>
+      <div style={{fontFamily:HF,fontSize:18,fontWeight:600,color:LT.text,marginBottom:14}}>Your scenario</div>
       <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(230px,1fr))",gap:"20px 28px"}}>
         {/* Rent */}
         <div>
@@ -958,9 +1105,9 @@ function ConsumerView({cm,origFeeOn,setOrigFeeOn,costRange,preparedFor,preparedB
           </>):(<>
             <label htmlFor="cRent" style={{...fieldLabel,display:"block"}}>Monthly rent{!hasCustom&&<span style={{color:LT.warn,textTransform:"none",letterSpacing:0,fontWeight:500}}> — required</span>}</label>
             <div style={{position:"relative",maxWidth:220}}>
-              <span style={{position:"absolute",left:12,top:"50%",transform:"translateY(-50%)",fontSize:15,color:LT.muted,pointerEvents:"none",fontFamily:"'Fraunces',serif"}}>$</span>
-              <RentInput id="cRent" value={customRent} onChange={setCustomRent} style={{width:"100%",background:LT.card,border:"1px solid "+(hasCustom?LT.border:LT.warn+"80"),borderRadius:6,padding:"8px 44px 8px 26px",color:LT.text,fontSize:16,fontFamily:"'Fraunces',serif",outline:"none",boxSizing:"border-box"}}/>
-              <span style={{position:"absolute",right:12,top:"50%",transform:"translateY(-50%)",fontSize:12,color:LT.muted,pointerEvents:"none"}}>/mo</span>
+              <span style={{position:"absolute",left:12,top:"50%",transform:"translateY(-50%)",fontSize:15,color:LT.muted,pointerEvents:"none",fontFamily:NF}}>$</span>
+              <RentInput id="cRent" value={customRent} onChange={setCustomRent} style={{width:"100%",background:LT.card,border:"1px solid "+(hasCustom?LT.border:LT.warn+"80"),borderRadius:6,padding:"8px 44px 8px 26px",color:LT.text,fontSize:16,fontFamily:NF,outline:"none",boxSizing:"border-box"}}/>
+              <span style={{position:"absolute",right:12,top:"50%",transform:"translateY(-50%)",fontSize:13,color:LT.muted,pointerEvents:"none"}}>/mo</span>
             </div>
             <div style={fieldNote}>What you'd list this {sqft} sq ft {utype.toLowerCase()} for. Check local listings — this size runs about {fD(sizeAnchor)}/mo at the U.S. average and {fD(rentLo)}–{fD(rentHi)}/mo across major metros.</div>
           </>)}
@@ -972,7 +1119,7 @@ function ConsumerView({cm,origFeeOn,setOrigFeeOn,costRange,preparedFor,preparedB
             <span style={fieldLabel}>Down payment</span>
             <span style={fieldValue}>{cashDown===0?"$0":cashDown===100?"All cash":fD(cashDownAmt)+" ("+cashDown+"%)"}</span>
           </div>
-          <input type="range" aria-label="Down payment percent" min={0} max={100} step={5} value={cashDown} onChange={e=>setCashDown(parseFloat(e.target.value))} style={{width:"100%",accentColor:LT.info,height:6,cursor:"pointer",margin:"6px 0 0"}}/>
+          <Range aria-label="Down payment percent" min={0} max={100} step={5} value={cashDown} onChange={setCashDown}/>
           <Presets value={cashDown} onPick={setCashDown} options={[[0,"$0"],[20,"20%"],[50,"50%"],[100,"All cash"]]}/>
           <div style={fieldNote}>
             {cashDown===100?"No loan — you own it outright from day one.":(cashDown===0?"100% financed":fD(loanAmt)+" financed")+" · "+fD(loanPmt)+"/mo payment."}
@@ -985,9 +1132,9 @@ function ConsumerView({cm,origFeeOn,setOrigFeeOn,costRange,preparedFor,preparedB
           {loanAmt>0?(<>
             <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:8}}>
               <span style={fieldLabel}>Loan term</span>
-              <span style={fieldValue}>{term} years · {rate.toFixed(1)}%</span>
+              <span style={fieldValue}>{term} years · {fRate(rate)}%</span>
             </div>
-            <input type="range" aria-label="Loan term in years" min={5} max={20} step={1} value={term} onChange={e=>setTerm(parseInt(e.target.value))} style={{width:"100%",accentColor:LT.info,height:6,cursor:"pointer",margin:"6px 0 0"}}/>
+            <Range aria-label="Loan term in years" min={5} max={20} step={1} value={term} onChange={setTerm}/>
             <Presets value={term} onPick={setTerm} options={[[5,"5 yr"],[10,"10 yr"],[15,"15 yr"],[20,"20 yr"]]}/>
             <div style={fieldNote}>{term<=10?"Shorter loans cost more per month but less in total interest.":"Longer loans lower the payment but cost more interest over time."} The rate is set in the Full model.</div>
           </>):(<>
@@ -995,7 +1142,7 @@ function ConsumerView({cm,origFeeOn,setOrigFeeOn,costRange,preparedFor,preparedB
               <span style={fieldLabel}>Years to evaluate</span>
               <span style={fieldValue}>{horizon} years</span>
             </div>
-            <input type="range" aria-label="Years to evaluate" min={5} max={30} step={1} value={horizon} onChange={e=>setHorizon(parseInt(e.target.value))} style={{width:"100%",accentColor:LT.info,height:6,cursor:"pointer",margin:"6px 0 0"}}/>
+            <Range aria-label="Years to evaluate" min={5} max={30} step={1} value={horizon} onChange={setHorizon}/>
             <Presets value={horizon} onPick={setHorizon} options={[[5,"5 yr"],[10,"10 yr"],[20,"20 yr"],[30,"30 yr"]]}/>
             <div style={fieldNote}>With no loan, this sets how far out the returns and the full picture are measured.</div>
           </>)}
@@ -1003,18 +1150,18 @@ function ConsumerView({cm,origFeeOn,setOrigFeeOn,costRange,preparedFor,preparedB
       </div>
       {/* Loan origination / dealer fee — the same setting as the Full model's switch */}
       <div style={{marginTop:16,paddingTop:14,borderTop:"1px solid "+LT.borderLight}}>
-        <button type="button" role="switch" aria-checked={origFeeOn} onClick={()=>setOrigFeeOn(!origFeeOn)} className="no-print"
+        <button type="button" role="switch" aria-checked={origFeeOn&&loanAmt>0} disabled={loanAmt<=0} onClick={()=>setOrigFeeOn(!origFeeOn)} className="no-print"
           style={{display:"flex",alignItems:"center",gap:12,background:"none",border:"none",padding:0,cursor:"pointer",textAlign:"left",fontFamily:"inherit"}}>
-          <span style={{width:38,height:22,borderRadius:11,padding:2,background:origFeeOn?LT.info:"#cbd5e1",transition:"background 0.2s",flexShrink:0,boxSizing:"border-box"}}>
-            <span style={{display:"block",width:18,height:18,borderRadius:9,background:"#fff",transform:origFeeOn?"translateX(16px)":"translateX(0)",transition:"transform 0.2s",boxShadow:"0 1px 3px rgba(0,0,0,0.25)"}}/>
+          <span style={{width:38,height:22,borderRadius:11,padding:2,background:origFeeOn&&loanAmt>0?LT.info:LT.line,transition:"background 0.2s",flexShrink:0,boxSizing:"border-box"}}>
+            <span style={{display:"block",width:18,height:18,borderRadius:9,background:"#fff",transform:origFeeOn&&loanAmt>0?"translateX(16px)":"translateX(0)",transition:"transform 0.2s",boxShadow:"0 1px 3px rgba(0,0,0,0.25)"}}/>
           </span>
-          <span><span style={{display:"block",fontSize:13,fontWeight:600,color:LT.text}}>Loan origination / dealer fee</span>
-            <span style={{display:"block",fontSize:11.5,color:LT.muted}}>{origFeeOn?origFee+"% of the build cost, added to the price and financed — the rate is set in the Full model":"Off — no fee added to the project price"}</span></span>
+          <span><span style={{display:"block",fontSize:13.5,fontWeight:600,color:LT.text}}>Loan origination / dealer fee</span>
+            <span style={{display:"block",fontSize:12.5,color:LT.muted}}>{loanAmt<=0?"Doesn't apply — you're paying in cash":origFeeOn?origFee+"% of the build cost, added to the price and financed — the rate is set in the Full model":"Off — no fee added to the project price"}</span></span>
         </button>
         {origFeeAmt>0&&(
-          <div style={{marginTop:10,padding:"10px 14px",borderRadius:8,background:LT.warnBg,fontSize:12.5,color:LT.text,lineHeight:1.5,display:"flex",justifyContent:"space-between",gap:12,flexWrap:"wrap"}}>
+          <div style={{marginTop:10,padding:"10px 14px",borderRadius:8,background:LT.warnBg,fontSize:13.5,color:LT.text,lineHeight:1.5,display:"flex",justifyContent:"space-between",gap:12,flexWrap:"wrap"}}>
             <span><strong>Loan origination fee:</strong> {fD(origFeeAmt)} ({origFee}% of the {fD(assetCost)} build cost), added to the project price and financed.</span>
-            <span style={{fontFamily:"'Fraunces',serif",fontWeight:600,whiteSpace:"nowrap"}}>{fD(assetCost)} + {fD(origFeeAmt)} = {fD(total)}</span>
+            <span style={{fontFamily:NF,fontWeight:600,whiteSpace:"nowrap"}}>{fD(assetCost)} + {fD(origFeeAmt)} = {fD(total)}</span>
           </div>
         )}
       </div>
@@ -1023,7 +1170,7 @@ function ConsumerView({cm,origFeeOn,setOrigFeeOn,costRange,preparedFor,preparedB
     {!hasCustom&&!isSTR&&(
       <div style={{...ltCard,padding:"40px 30px",textAlign:"center",marginBottom:20,background:LT.borderLight}}>
         <div style={{fontSize:17,fontWeight:600,color:LT.text,marginBottom:8}}>Enter the rent you'd charge to see the analysis</div>
-        <div style={{fontSize:13,color:LT.body,lineHeight:1.6,maxWidth:440,margin:"0 auto"}}>The verdict, monthly cash flow, equity buildup, payback period and stress tests appear once you give a rent estimate. Even a rough number works; you can refine it later.</div>
+        <div style={{fontSize:13.5,color:LT.body,lineHeight:1.6,maxWidth:440,margin:"0 auto"}}>The verdict, monthly cash flow, equity buildup, payback period and stress tests appear once you give a rent estimate. Even a rough number works; you can refine it later.</div>
       </div>
     )}
 
@@ -1032,20 +1179,20 @@ function ConsumerView({cm,origFeeOn,setOrigFeeOn,costRange,preparedFor,preparedB
     const y1Pos=y1.net>=0;
     const taxNote=incomeTax>0?" and income tax":"";
     const timeNote="Years count from project start"+(buildMonths>0?", including the "+buildMonths+"-month build (no rent or loan payments yet)":"")+".";
-    const secH={fontSize:11,color:LT.muted,textTransform:"uppercase",letterSpacing:"0.08em",fontWeight:600};
+    const secH={fontFamily:HF,fontSize:18,fontWeight:600,color:LT.text,lineHeight:1.25};
     return(<>
     {/* HERO outcome card */}
     <div style={{...ltCard,padding:"28px 30px",marginBottom:20}}>
       <div style={{...secH,marginBottom:14}}>Estimated total return</div>
-      <div style={{display:"flex",gap:12,marginBottom:16,flexWrap:"wrap"}}>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,200px),1fr))",gap:12,marginBottom:16}}>
         {cm.hero.map(h=>{const up=h.ret>=0;return(
-          <div key={h.key} style={{flex:"1 1 0",minWidth:90,textAlign:"center",padding:"16px 10px",borderRadius:10,background:up?LT.posBg:LT.negBg,border:(h.key==="end"?"2px solid ":"1px solid ")+(up?"rgba(34,197,94,"+(h.key==="end"?"0.5":"0.2")+")":"rgba(220,38,38,"+(h.key==="end"?"0.5":"0.2")+")")}}>
-            <div style={{fontSize:11,color:LT.muted,marginBottom:6,textTransform:"uppercase",letterSpacing:"0.07em",fontWeight:600}}>{h.label}{h.sub&&<span style={{textTransform:"none",letterSpacing:0,fontWeight:500}}> · {h.sub}</span>}</div>
-            <div style={{fontFamily:"'Fraunces',serif",fontSize:26,fontWeight:700,color:up?LT.pos:LT.neg,lineHeight:1,marginBottom:4}}>{up?"+":""}{fK2(h.ret)}</div>
-            <div style={{fontSize:11,color:LT.body}}>{h.roi===null?"":(h.roi>=0?"+":"")+h.roi.toFixed(1)+"%/yr"}</div>
+          <div key={h.key} style={{padding:"16px 18px",borderRadius:10,background:h.key==="end"?(up?LT.posBg:LT.negBg):LT.card,border:"1px solid "+(h.key==="end"?(up?LT.pos:LT.neg)+"55":LT.border)}}>
+            <div style={{fontSize:12,color:LT.muted,marginBottom:6,fontWeight:600}}>{h.label}{h.sub&&<span style={{textTransform:"none",letterSpacing:0,fontWeight:500}}> · {h.sub}</span>}</div>
+            <div style={{fontFamily:HF,fontSize:26,fontWeight:700,color:up?LT.pos:LT.neg,lineHeight:1,marginBottom:4}}>{up?"+":""}{fK2(h.ret)}</div>
+            <div style={{fontSize:12,color:LT.body}}>{h.roi===null?"":(h.roi>=0?"+":"")+h.roi.toFixed(1)+"%/yr"}</div>
           </div>)})}
       </div>
-      <div style={{fontSize:13,color:LT.body,lineHeight:1.6,textAlign:"center"}}>
+      <div style={{fontSize:13.5,color:LT.body,lineHeight:1.6,maxWidth:820}}>
         What you'd be ahead by at each point: the ADU's value, minus any loan left, plus the after-tax cash it has made, minus your down payment. %/yr is compound on the {fD(total)} project cost{buildMonths>0?"; years count from the start of the "+buildMonths+"-month build":""}.
       </div>
     </div>
@@ -1054,14 +1201,13 @@ function ConsumerView({cm,origFeeOn,setOrigFeeOn,costRange,preparedFor,preparedB
     <div style={{...ltCard,padding:"22px 26px",marginBottom:20}}>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",marginBottom:6,gap:8,flexWrap:"wrap"}}>
         <div style={secH}>Monthly breakdown</div>
-        <span style={{fontFamily:"'Fraunces',serif",fontSize:16,fontWeight:600,color:LT.text}}>Rental year {Math.min(barYear,cm.bars.length)}{loanAmt>0&&barYear>term?" (post-loan)":""}</span>
+        <span style={{fontFamily:NF,fontSize:16,fontWeight:600,color:LT.text}}>Rental year {Math.min(barYear,cm.bars.length)}{loanAmt>0&&barYear>term?" (post-loan)":""}</span>
       </div>
       <div className="no-print" style={{marginBottom:14}}>
-        <input type="range" aria-label="Rental year" min={1} max={cm.bars.length} step={1} value={Math.min(barYear,cm.bars.length)} onChange={e=>setBarYear(parseInt(e.target.value))} style={{width:"100%",accentColor:LT.info,height:5,cursor:"pointer",margin:0}}/>
-        <div style={{display:"flex",justifyContent:"space-between",fontSize:11,color:LT.muted,marginTop:4}}>
+        <Range aria-label="Rental year" min={1} max={cm.bars.length} step={1} value={Math.min(barYear,cm.bars.length)} onChange={setBarYear}/>
+        <div style={{display:"flex",justifyContent:"space-between",position:"relative",fontSize:12,color:LT.muted,marginTop:2}}>
           <span>Year 1</span>
-          {loanAmt>0&&<span>Year {term} (loan ends)</span>}
-          <span>Year {cm.bars.length}</span>
+          {loanAmt>0?<span style={{position:"absolute",left:"calc(9px + (100% - 18px) * "+(term-1)/(cm.bars.length-1)+")",transform:"translateX(-50%)",whiteSpace:"nowrap"}}>Year {term}, loan ends</span>:<span>Year {cm.bars.length}</span>}
         </div>
       </div>
       {(()=>{
@@ -1077,15 +1223,15 @@ function ConsumerView({cm,origFeeOn,setOrigFeeOn,costRange,preparedFor,preparedB
         <div style={{display:"flex",flexDirection:"column",gap:10}}>
           <div>
             <div style={rowL}>
-              <span style={{fontSize:12.5,color:LT.body}}>{isSTR?"Expected revenue":"Expected rent"}</span>
-              <span style={{fontFamily:"'Fraunces',serif",fontSize:16,fontWeight:600,color:LT.pos}}>{fD(b.rent)}/mo</span>
+              <span style={{fontSize:13.5,color:LT.body}}>{isSTR?"Expected revenue":"Expected rent"}</span>
+              <span style={{fontFamily:NF,fontSize:16,fontWeight:600,color:LT.pos}}>{fD(b.rent)}/mo</span>
             </div>
             <div style={track}><div style={{height:"100%",background:LT.pos,borderRadius:6,width:`${(b.rent/maxBar)*100}%`,transition:"width 0.3s"}}/></div>
           </div>
           {loanAmt>0&&<div style={{opacity:b.pmt>0?1:0.35}}>
             <div style={rowL}>
-              <span style={{fontSize:12.5,color:b.pmt>0?LT.body:LT.muted}}>{b.pmt>0?"Loan payment":"Loan payment (paid off)"}</span>
-              <span style={{fontFamily:"'Fraunces',serif",fontSize:16,fontWeight:600,color:b.pmt>0?LT.text:LT.pos}}>{b.pmt>0?"−"+fD(b.pmt)+"/mo":"$0 — paid off!"}</span>
+              <span style={{fontSize:13.5,color:b.pmt>0?LT.body:LT.muted}}>{b.pmt>0?"Loan payment":"Loan payment (paid off)"}</span>
+              <span style={{fontFamily:NF,fontSize:16,fontWeight:600,color:b.pmt>0?LT.text:LT.pos}}>{b.pmt>0?"−"+fD(b.pmt)+"/mo":"$0 — paid off!"}</span>
             </div>
             {b.pmt>0?(<>
               <div style={track}>
@@ -1094,35 +1240,35 @@ function ConsumerView({cm,origFeeOn,setOrigFeeOn,costRange,preparedFor,preparedB
                   <div title={"Principal: "+fD(b.principal)+"/mo"} style={{height:"100%",background:"#cbd5e1",width:`${(b.principal/b.pmt)*100}%`,transition:"width 0.3s"}}/>
                 </div>
               </div>
-              <div style={{display:"flex",gap:14,marginTop:5,fontSize:11.5,color:LT.muted,flexWrap:"wrap"}}>
-                <span style={{display:"inline-flex",alignItems:"center",gap:5,flexWrap:"wrap"}}><span style={{display:"inline-block",width:10,height:10,background:LT.neg,opacity:0.75,borderRadius:2,flexShrink:0}}/>Interest <strong style={{color:LT.neg,fontFamily:"'Fraunces',serif"}}>{fD(b.interest)}</strong> <span style={{color:LT.muted}}>— cost of borrowing</span></span>
-                <span style={{display:"inline-flex",alignItems:"center",gap:5,flexWrap:"wrap"}}><span style={{display:"inline-block",width:10,height:10,background:"#cbd5e1",borderRadius:2,flexShrink:0}}/>Principal <strong style={{color:LT.text,fontFamily:"'Fraunces',serif"}}>{fD(b.principal)}</strong> <span style={{color:LT.muted}}>— builds equity</span></span>
+              <div style={{display:"flex",gap:14,marginTop:5,fontSize:12.5,color:LT.muted,flexWrap:"wrap"}}>
+                <span style={{display:"inline-flex",alignItems:"center",gap:5,flexWrap:"wrap"}}><span style={{display:"inline-block",width:10,height:10,background:LT.neg,opacity:0.75,borderRadius:2,flexShrink:0}}/>Interest <strong style={{color:LT.neg,fontFamily:NF}}>{fD(b.interest)}</strong> <span style={{color:LT.muted}}>— cost of borrowing</span></span>
+                <span style={{display:"inline-flex",alignItems:"center",gap:5,flexWrap:"wrap"}}><span style={{display:"inline-block",width:10,height:10,background:"#cbd5e1",borderRadius:2,flexShrink:0}}/>Principal <strong style={{color:LT.text,fontFamily:NF}}>{fD(b.principal)}</strong> <span style={{color:LT.muted}}>— builds equity</span></span>
               </div>
             </>):(<div style={track}/>)}
           </div>}
           <div>
             <div style={rowL}>
-              <span style={{fontSize:12.5,color:LT.body}}>Operating expenses <span style={{fontSize:11,color:LT.muted}}>(property tax, insurance, vacancy, maintenance)</span></span>
-              <span style={{fontFamily:"'Fraunces',serif",fontSize:16,fontWeight:600,color:LT.warn,whiteSpace:"nowrap"}}>{"−"+fD(totalExp)}/mo</span>
+              <span style={{fontSize:13.5,color:LT.body}}>Operating expenses <span style={{fontSize:12,color:LT.muted}}>(property tax, insurance, vacancy, maintenance)</span></span>
+              <span style={{fontFamily:NF,fontSize:16,fontWeight:600,color:LT.warn,whiteSpace:"nowrap"}}>{"−"+fD(totalExp)}/mo</span>
             </div>
             <div style={track}><div style={{height:"100%",background:LT.warn,borderRadius:6,width:`${(totalExp/maxBar)*100}%`,transition:"width 0.3s",opacity:0.8}}/></div>
           </div>
           {taxActive&&<div>
             <div style={rowL}>
-              <span style={{fontSize:12.5,color:taxActive?LT.body:LT.muted}}>Income tax <span style={{fontSize:11,color:LT.muted}}>{taxActive?"("+incomeTax+"% marginal rate)":"(not modeled — set a rate in the Full model)"}</span></span>
-              <span style={{fontFamily:"'Fraunces',serif",fontSize:16,fontWeight:600,color:taxActive?LT.neg:LT.muted,whiteSpace:"nowrap"}}>{taxActive?"−"+fD(b.incomeTax)+"/mo":"$0"}</span>
+              <span style={{fontSize:13.5,color:taxActive?LT.body:LT.muted}}>Income tax <span style={{fontSize:12,color:LT.muted}}>{taxActive?"("+incomeTax+"% marginal rate)":"(not modeled — set a rate in the Full model)"}</span></span>
+              <span style={{fontFamily:NF,fontSize:16,fontWeight:600,color:taxActive?LT.neg:LT.muted,whiteSpace:"nowrap"}}>{taxActive?"−"+fD(b.incomeTax)+"/mo":"$0"}</span>
             </div>
             <div style={track}><div style={{height:"100%",background:taxActive?"#ef4444":"#cbd5e1",borderRadius:6,width:taxActive?`${(b.incomeTax/maxBar)*100}%`:"0%",transition:"width 0.3s",opacity:0.7}}/></div>
           </div>}
         </div>
         <div style={{marginTop:12,padding:"10px 14px",borderRadius:8,background:netPos?LT.posBg:LT.warnBg,display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,flexWrap:"wrap"}}>
           <div>
-            <span style={{fontFamily:"'Fraunces',serif",fontSize:20,fontWeight:700,color:netPos?LT.pos:LT.warn}}>{netPos?"+":""}{fD(netMo)}/mo</span>
-            <span style={{fontSize:13,color:LT.body,marginLeft:10}}>{netPos?"Net income":"Net subsidy"} in rental year {Math.min(barYear,cm.bars.length)}</span>
+            <span style={{fontFamily:HF,fontSize:20,fontWeight:700,color:netPos?LT.pos:LT.warn}}>{netPos?"+":""}{fD(netMo)}/mo</span>
+            <span style={{fontSize:13.5,color:LT.body,marginLeft:10}}>{netPos?"Net income":"Net subsidy"} in rental year {Math.min(barYear,cm.bars.length)}</span>
           </div>
-          <div style={{fontSize:11.5,color:LT.muted,lineHeight:1.4,maxWidth:260}}>{loanAmt===0?"No loan — all net rent is yours from day one.":barYear>term?"Loan paid off — all net rent is yours.":!netPos&&growth>0?"Rent grows "+growth+"%/yr while the payment stays fixed.":netPos?"The ADU is cash-flow positive.":""}</div>
+          <div style={{fontSize:12.5,color:LT.muted,lineHeight:1.4,maxWidth:260}}>{loanAmt===0?"No loan — all net rent is yours from day one.":barYear>term?"Loan paid off — all net rent is yours.":!netPos&&growth>0?"Rent grows "+growth+"%/yr while the payment stays fixed.":netPos?"The ADU is cash-flow positive.":""}</div>
         </div>
-        <div style={{fontSize:11,color:LT.muted,marginTop:8}}>Monthly averages over the year.</div>
+        <div style={{fontSize:12,color:LT.muted,marginTop:8}}>Monthly averages over the year.</div>
         </>);
       })()}
     </div>
@@ -1130,24 +1276,27 @@ function ConsumerView({cm,origFeeOn,setOrigFeeOn,costRange,preparedFor,preparedB
     {/* 4-column summary */}
     <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))",gap:10,marginBottom:20}}>
       {[
-        {k:"Year-1 cash flow",v:<>{y1Pos?"+":""}{fD(y1.net)}<span style={{fontSize:12,color:LT.muted,fontWeight:400}}>/mo</span></>,c:y1Pos?LT.pos:LT.warn,s:"Average month: rent − expenses"+taxNote+(loanAmt>0?" − "+fD(loanPmt)+" loan":"")},
+        {k:"Year-1 cash flow",v:<>{y1Pos?"+":""}{fD(y1.net)}<span style={{fontSize:13,color:LT.muted,fontWeight:400}}>/mo</span></>,c:y1Pos?LT.pos:LT.warn,s:"Average month: rent − expenses"+taxNote+(loanAmt>0?" − "+fD(loanPmt)+" loan":"")},
         {k:"Years to cash positive",v:cm.cfPlus<=0?"Day one":fYr(cm.cfPlus),c:cm.cfPlus<=0?LT.pos:cm.cfAtTerm||cm.cfPlus===Infinity?LT.warn:LT.pos,s:cm.cfPlus<=0?"Positive from the first rent check":cm.cfPlus===Infinity?"Expenses outpace rent":cm.cfAtTerm?"Only once the loan is paid off":"When growing rent overtakes the loan payment"},
         {k:"Payback period",v:cm.po===0?"Immediate":fYr(cm.po),c:cm.po<=cm.evalYrs?LT.pos:cm.po<=cm.evalYrs*1.5?LT.warn:LT.neg,s:cm.po===0?"You're never out of pocket":"Until every dollar you put in is back"},
-        {k:loanAmt>0?"Income after the loan":"Income in year "+cm.evalYrs,v:<>{fD(post.net)}<span style={{fontSize:12,color:LT.muted,fontWeight:400}}>/mo</span></>,c:post.net>=0?LT.pos:LT.neg,s:"Rental year "+(loanAmt>0?term+1:cm.evalYrs)+", after expenses"+taxNote+"; rent grown to "+fD(post.rent)+"/mo"},
+        {k:loanAmt>0?"Income after the loan":"Income in year "+cm.evalYrs,v:<>{fD(post.net)}<span style={{fontSize:13,color:LT.muted,fontWeight:400}}>/mo</span></>,c:post.net>=0?LT.pos:LT.neg,s:"Rental year "+(loanAmt>0?term+1:cm.evalYrs)+", after expenses"+taxNote+"; rent grown to "+fD(post.rent)+"/mo"},
       ].map(t=>(
         <div key={t.k} style={{...ltCard,padding:"16px 16px"}}>
-          <div style={{fontSize:11,color:LT.muted,textTransform:"uppercase",letterSpacing:"0.06em",fontWeight:600,marginBottom:8,lineHeight:1.3}}>{t.k}</div>
-          <div style={{fontFamily:"'Fraunces',serif",fontSize:23,fontWeight:700,color:t.c,lineHeight:1,marginBottom:6}}>{t.v}</div>
-          <div style={{fontSize:12,color:LT.body,lineHeight:1.45}}>{t.s}</div>
+          <div style={{fontSize:12,color:LT.muted,fontWeight:600,marginBottom:8,lineHeight:1.3}}>{t.k}</div>
+          <div style={{fontFamily:HF,fontSize:23,fontWeight:700,color:t.c,lineHeight:1,marginBottom:6}}>{t.v}</div>
+          <div style={{fontSize:13,color:LT.body,lineHeight:1.45}}>{t.s}</div>
         </div>
       ))}
     </div>
 
+    {/* IRR */}
+    {cm.irr&&<IrrCard wide irr={cm.irr} setYear={setSaleYear} isCash={loanAmt<=0} rate={rate} sellCost={cm.sale.costPct} taxed={incomeTax>0}/>}
+
     {/* FINANCING OPTIONS COMPARED (when turned on in the Full model) */}
     {cmpCols&&<div style={{...ltCard,padding:"22px 26px",marginBottom:20}}>
       <div style={{...secH,marginBottom:6}}>Financing options compared</div>
-      <div style={{fontSize:12.5,color:LT.body,marginBottom:12,lineHeight:1.5}}>The same project with different loans. The best figure in each row is highlighted. Rates are estimates — confirm with lenders.</div>
-      <FinCompareTable cols={cmpCols} theme="light"/>
+      <div style={{fontSize:13.5,color:LT.body,marginBottom:12,lineHeight:1.5}}>The same project with different loans. The best figure in each row is highlighted. Rates are estimates — confirm with lenders.</div>
+      <FinCompareTable cols={cmpCols}/>
     </div>}
 
     {/* WHERE THE MONEY GOES */}
@@ -1159,44 +1308,44 @@ function ConsumerView({cm,origFeeOn,setOrigFeeOn,costRange,preparedFor,preparedB
     {/* PROPERTY VALUE */}
     <div style={{...ltCard,padding:"22px 26px",marginBottom:20}}>
       <div style={{...secH,marginBottom:14}}>Impact on your property value</div>
-      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(130px,1fr))",gap:16,marginBottom:16}}>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,200px),1fr))",gap:12,marginBottom:16}}>
         <div style={{textAlign:"center",padding:"14px 10px",borderRadius:10,background:LT.borderLight}}>
-          <div style={{fontSize:11,color:LT.muted,textTransform:"uppercase",letterSpacing:"0.05em",fontWeight:500,marginBottom:6}}>You invest</div>
-          <div style={{fontFamily:"'Fraunces',serif",fontSize:22,fontWeight:700,color:LT.text}}>{fD(total)}</div>
+          <div style={{fontSize:12,color:LT.muted,fontWeight:500,marginBottom:6}}>You invest</div>
+          <div style={{fontFamily:HF,fontSize:22,fontWeight:700,color:LT.text}}>{fD(total)}</div>
         </div>
         <div style={{textAlign:"center",padding:"14px 10px",borderRadius:10,background:LT.borderLight}}>
-          <div style={{fontSize:11,color:LT.muted,textTransform:"uppercase",letterSpacing:"0.05em",fontWeight:500,marginBottom:6}}>Value when complete</div>
-          <div style={{fontFamily:"'Fraunces',serif",fontSize:22,fontWeight:700,color:cm.valueY1>=total?LT.pos:LT.warn}}>{fD(cm.valueY1)}</div>
-          <div style={{fontSize:12,color:cm.valueY1>=total?LT.pos:LT.warn,fontWeight:600,marginTop:2}}>{(cm.valueY1/total).toFixed(2)}× your cost</div>
+          <div style={{fontSize:12,color:LT.muted,fontWeight:500,marginBottom:6}}>Value when complete</div>
+          <div style={{fontFamily:HF,fontSize:22,fontWeight:700,color:cm.valueY1>=total?LT.pos:LT.warn}}>{fD(cm.valueY1)}</div>
+          <div style={{fontSize:13,color:cm.valueY1>=total?LT.pos:LT.warn,fontWeight:600,marginTop:2}}>{(cm.valueY1/total).toFixed(2)}× your cost</div>
         </div>
         <div style={{textAlign:"center",padding:"14px 10px",borderRadius:10,background:cm.valueEnd>=total?LT.posBg:LT.warnBg}}>
-          <div style={{fontSize:11,color:LT.muted,textTransform:"uppercase",letterSpacing:"0.05em",fontWeight:500,marginBottom:6}}>{loanAmt>0?"Value at loan payoff":"Value in year "+cm.evalYrs}</div>
-          <div style={{fontFamily:"'Fraunces',serif",fontSize:22,fontWeight:700,color:cm.valueEnd>=total?LT.pos:LT.warn}}>{fK2(cm.valueEnd)}</div>
-          <div style={{fontSize:12,color:cm.valueEnd>=total?LT.pos:LT.warn,fontWeight:600,marginTop:2}}>{(cm.valueEnd/total).toFixed(2)}× your cost</div>
+          <div style={{fontSize:12,color:LT.muted,fontWeight:500,marginBottom:6}}>{loanAmt>0?"Value at loan payoff":"Value in year "+cm.evalYrs}</div>
+          <div style={{fontFamily:HF,fontSize:22,fontWeight:700,color:cm.valueEnd>=total?LT.pos:LT.warn}}>{fK2(cm.valueEnd)}</div>
+          <div style={{fontSize:13,color:cm.valueEnd>=total?LT.pos:LT.warn,fontWeight:600,marginTop:2}}>{(cm.valueEnd/total).toFixed(2)}× your cost</div>
         </div>
       </div>
-      <div style={{fontSize:12.5,color:LT.body,lineHeight:1.6}}>
+      <div style={{fontSize:13.5,color:LT.body,lineHeight:1.6}}>
         {cm.valueY1>=total?"You create immediate equity: once built, the ADU adds an estimated "+fD(cm.valueY1)+" to your property value — "+fD(cm.valueY1-total)+" more than what you paid.":"The ADU initially appraises "+fD(total-cm.valueY1)+" below its cost — common with high site work or premium finishes."}
         {growth>0?" As rents grow "+growth+"%/yr, that value climbs to an estimated "+fK2(cm.valueEnd)+" by "+(loanAmt>0?"loan payoff":"year "+cm.evalYrs)+".":""}
       </div>
-      <div style={{fontSize:11,color:LT.muted,marginTop:8}}>Value estimates use a gross rent multiplier ({grm}× monthly long-term rent). Actual appraisals use comparable sales and may differ.{grm<200?" Coastal markets often see higher multipliers (200–300×), so this may be conservative there.":""}</div>
+      <div style={{fontSize:12,color:LT.muted,marginTop:8}}>Value estimates use a gross rent multiplier ({grm}× monthly long-term rent{isSTR?" of "+fD(hasCustom?customRent:sizeAnchor)+(hasCustom?"":", the U.S. average for this size, since none was entered"):""}). Actual appraisals use comparable sales and may differ.{grm<200?" Coastal markets often see higher multipliers (200–300×), so this may be conservative there.":""}</div>
     </div>
 
     {/* CASH POSITION TIMELINE */}
     <div style={{...ltCard,padding:"22px 26px",marginBottom:20}}>
       <div style={{...secH,marginBottom:4}}>Your cash position over time</div>
-      <div style={{fontSize:12.5,color:LT.body,marginBottom:14,lineHeight:1.5}}>Every dollar in and out of your pocket: {cashDownAmt>0?"the "+fD(cashDownAmt)+" down payment, then ":""}each month's rent after expenses, minus loan payments{taxNote}. Payback is where the line crosses zero.</div>
+      <div style={{fontSize:13.5,color:LT.body,marginBottom:14,lineHeight:1.5}}>Every dollar in and out of your pocket: {cashDownAmt>0?"the "+fD(cashDownAmt)+" down payment, then ":""}each month's rent after expenses, minus loan payments{taxNote}. Payback is where the line crosses zero.</div>
       <TimeChart pts={cm.pts} ariaLabel="Cumulative cash position by year"
-        series={[{key:"cash",color:"#16a34a",width:2.5}]}
-        area={{pos:"#16a34a",neg:"#d97706"}}
-        pointColor={p=>p.cash>=0?"#16a34a":"#d97706"}
+        series={[{key:"cash",color:LT.info,width:2}]}
+        area={{pos:LT.pos,neg:"#d97706"}}
+        pointColor={p=>p.cash>=0?LT.pos:"#d97706"}
         vlines={loanAmt>0?[{x:cm.loanEndYr,label:"Loan paid off"}]:[]}
-        marker={cm.po>0&&cm.po!==Infinity?{x:cm.po,label:"Payback yr "+cm.po.toFixed(1),color:"#16a34a"}:null}
+        marker={cm.po>0&&cm.po!==Infinity?{x:cm.po,label:"Payback yr "+cm.po.toFixed(1),color:LT.pos}:null}
         tooltip={p=>(<>
-          <div style={{fontSize:11,color:"#94a3b8",fontWeight:500}}>{p.label||"Year "+p.year}</div>
-          <div style={{fontFamily:"'Fraunces',serif",fontSize:15,fontWeight:600,color:p.cash>=0?"#4ade80":"#fbbf24"}}>{p.cash>=0?"+":""}{fD(p.cash)}</div>
+          <div style={{fontSize:12,color:"#94a3b8",fontWeight:500}}>{p.label||"Year "+p.year}</div>
+          <div style={{fontFamily:NF,fontSize:15,fontWeight:600,color:p.cash>=0?"#4ade80":"#fbbf24"}}>{p.cash>=0?"+":""}{fD(p.cash)}</div>
         </>)}/>
-      <div style={{fontSize:12,color:LT.body,lineHeight:1.5,marginTop:8}}>
+      <div style={{fontSize:13,color:LT.body,lineHeight:1.5,marginTop:8}}>
         {cm.po===Infinity?"Within 50 years the ADU doesn't pay back what you put in.":cm.po===0?"With nothing down and positive cash flow from the start, you're never out of pocket.":"Amber is money you're out of pocket; green is money the ADU has paid back beyond everything you put in."} {timeNote}
       </div>
     </div>
@@ -1204,27 +1353,27 @@ function ConsumerView({cm,origFeeOn,setOrigFeeOn,costRange,preparedFor,preparedB
     {/* NET EQUITY POSITION */}
     <div style={{...ltCard,padding:"22px 26px",marginBottom:20}}>
       <div style={{...secH,marginBottom:4}}>Net equity position over time</div>
-      <div style={{fontSize:12.5,color:LT.body,marginBottom:14,lineHeight:1.5}}>Total wealth created by the ADU at any point — asset value <strong style={{color:LT.info}}>minus</strong> remaining loan balance <strong style={{color:LT.info}}>plus</strong> your cash position. After the loan is paid off, the payment becomes income and growth accelerates.{buildMonths>0?" During the "+buildMonths+"-month build (shaded) the ADU's value stays at $0 — a half-built ADU can't be rented or appraised the normal way — so net equity dips while money goes out, then jumps when it's finished.":""}</div>
+      <div style={{fontSize:13.5,color:LT.body,marginBottom:14,lineHeight:1.5}}>Total wealth created by the ADU at any point — asset value <strong style={{color:LT.info}}>minus</strong> remaining loan balance <strong style={{color:LT.info}}>plus</strong> your cash position. After the loan is paid off, the payment becomes income and growth accelerates.{buildMonths>0?" During the "+buildMonths+"-month build (shaded) the ADU's value stays at $0 — a half-built ADU can't be rented or appraised the normal way — so net equity dips while money goes out, then jumps when it's finished.":""}</div>
       <TimeChart pts={cm.pts} height={250} band={buildMonths>0?{to:buildMonths/12,label:"Building — not valued yet"}:null} ariaLabel="Net equity, ADU value, loan balance and cash position by year"
-        series={[{key:"tot",color:"#2563eb",width:3},...(showParts?[{key:"value",color:"#d97706",dash:"2,4",width:2,opacity:0.9},{key:"loanNeg",color:"#ef4444",dash:"5,3",width:2,opacity:0.85},{key:"cash",color:"#16a34a",dash:"5,3",width:2,opacity:0.85}]:[])]}
-        area={{pos:"#2563eb",neg:"#2563eb"}}
+        series={[{key:"tot",color:CH.net,width:2.5},...(showParts?[{key:"value",color:CH.value,dash:"2,4",width:2},{key:"loanNeg",color:CH.loan,dash:"9,4",width:2},{key:"cash",color:CH.cash,dash:"5,3",width:2}]:[])]}
+        area={{pos:CH.net,neg:CH.net}}
         vlines={loanAmt>0?[{x:cm.loanEndYr,label:"Loan paid off"}]:[]}
-        tooltip={p=>{const row=(l,v,c)=>(<div style={{display:"flex",justifyContent:"space-between",gap:12,marginBottom:2}}><span style={{color:"#94a3b8",fontSize:12}}>{l}</span><span style={{fontFamily:"'Fraunces',serif",fontSize:13,fontWeight:600,color:c}}>{v}</span></div>);return(<>
-          <div style={{fontSize:11,color:"#94a3b8",fontWeight:500,marginBottom:4}}>{p.label||"Year "+p.year}</div>
+        tooltip={p=>{const row=(l,v,c)=>(<div style={{display:"flex",justifyContent:"space-between",gap:12,marginBottom:2}}><span style={{color:"#94a3b8",fontSize:13}}>{l}</span><span style={{fontFamily:NF,fontSize:13.5,fontWeight:600,color:c}}>{v}</span></div>);return(<>
+          <div style={{fontSize:12,color:"#94a3b8",fontWeight:500,marginBottom:4}}>{p.label||"Year "+p.year}</div>
           {row("ADU value",fD(p.value),"#fbbf24")}
           {row("Loan balance",p.bal>0?"−"+fD(p.bal):"$0",p.bal>0?"#f87171":"#4ade80")}
           {row("Cash position",(p.cash>=0?"+":"")+fD(p.cash),p.cash>=0?"#4ade80":"#fbbf24")}
           <div style={{borderTop:"1px solid #334155",paddingTop:3,marginTop:2,display:"flex",justifyContent:"space-between",gap:12}}>
-            <span style={{color:"#e2e8f0",fontSize:12,fontWeight:600}}>Net equity</span>
-            <span style={{fontFamily:"'Fraunces',serif",fontSize:14,fontWeight:700,color:"#60a5fa"}}>{p.tot>=0?"+":""}{fD(p.tot)}</span>
+            <span style={{color:"#e2e8f0",fontSize:13,fontWeight:600}}>Net equity</span>
+            <span style={{fontFamily:NF,fontSize:14,fontWeight:700,color:"#60a5fa"}}>{p.tot>=0?"+":""}{fD(p.tot)}</span>
           </div>
         </>)}}/>
-      <div style={{display:"flex",gap:16,marginTop:10,fontSize:12,color:LT.muted,flexWrap:"wrap",alignItems:"center"}}>
-        <span><span style={{display:"inline-block",width:20,height:3,background:"#2563eb",borderRadius:2,verticalAlign:"middle",marginRight:5}}/>Net equity</span>
-        {showParts&&<><span><span style={{display:"inline-block",width:20,height:0,borderTop:"2px dotted #d97706",verticalAlign:"middle",marginRight:5}}/>ADU value</span>
-        <span><span style={{display:"inline-block",width:20,height:0,borderTop:"2px dashed #ef4444",verticalAlign:"middle",marginRight:5}}/>Loan balance</span>
-        <span><span style={{display:"inline-block",width:20,height:0,borderTop:"2px dashed #16a34a",verticalAlign:"middle",marginRight:5}}/>Cash position</span></>}
-        <button type="button" className="no-print" onClick={()=>setShowParts(v=>!v)} aria-pressed={showParts} style={{marginLeft:"auto",background:showParts?"transparent":LT.infoBg,border:"1px solid "+LT.info,borderRadius:999,padding:"4px 12px",color:LT.info,fontSize:12,fontWeight:600,cursor:"pointer",fontFamily:"inherit"}}>{(showParts?"Hide":"Show")+" ADU value, loan balance & cash position"}</button>
+      <div style={{display:"flex",gap:16,marginTop:10,fontSize:13,color:LT.muted,flexWrap:"wrap",alignItems:"center"}}>
+        <span><span style={{display:"inline-block",width:20,height:3,background:CH.net,borderRadius:2,verticalAlign:"middle",marginRight:5}}/>Net equity</span>
+        {showParts&&<><span><span style={{display:"inline-block",width:20,height:0,borderTop:"2px dotted "+CH.value,verticalAlign:"middle",marginRight:5}}/>ADU value</span>
+        <span><span style={{display:"inline-block",width:20,height:0,borderTop:"2px dashed "+CH.loan,verticalAlign:"middle",marginRight:5}}/>Loan balance</span>
+        <span><span style={{display:"inline-block",width:20,height:0,borderTop:"2px dashed "+CH.cash,verticalAlign:"middle",marginRight:5}}/>Cash position</span></>}
+        <button type="button" className="no-print" onClick={()=>setShowParts(v=>!v)} aria-pressed={showParts} style={{marginLeft:"auto",background:showParts?"transparent":LT.infoBg,border:"1px solid "+LT.info,borderRadius:999,padding:"4px 12px",color:LT.info,fontSize:13,fontWeight:600,cursor:"pointer",fontFamily:"inherit"}}>{(showParts?"Hide":"Show")+" ADU value, loan balance & cash position"}</button>
       </div>
     </div>
 
@@ -1233,18 +1382,18 @@ function ConsumerView({cm,origFeeOn,setOrigFeeOn,costRange,preparedFor,preparedB
       <div style={{...secH,marginBottom:14}}>{loanAmt>0?"The full picture when the loan is paid off":"The full picture after "+cm.evalYrs+" years"}</div>
       <div style={{display:"flex",flexDirection:"column",gap:0}}>
         {[
-          {label:"Cash you invested"+(cashDownAmt>0?" ("+cashDown+"% down)":""),value:-cashDownAmt,sub:cashDownAmt===0?"100% financed — no cash out of pocket":loanAmt>0?"The rest is financed at "+rate.toFixed(1)+"%":"Paid in full, no loan",color:LT.text,icon:"↓"},
+          {label:"Cash you invested"+(cashDownAmt>0?" ("+cashDown+"% down)":""),value:-cashDownAmt,sub:cashDownAmt===0?"100% financed — nothing down":loanAmt>0?"The rest is financed at "+fRate(rate)+"%":"Paid in full, no loan",color:LT.text,icon:"↓"},
           ...(cm.conPaid>0?[{label:"Construction-period interest",value:-cm.conPaid,sub:"Interest-only payments on the funds drawn during the "+buildMonths+"-month build",color:LT.warn,icon:"−"}]:[]),
           {label:"Cumulative net cash flow",value:cm.cashCollected,sub:cm.cashCollected>=0?"Rent after expenses"+taxNote+(loanAmt>0?" exceeded your loan payments":""):(cm.subsidies>0?"You covered "+fD(cm.subsidies)+" of monthly shortfalls along the way":"Monthly shortfalls before rent caught up"),color:cm.cashCollected>=0?LT.pos:LT.warn,icon:cm.cashCollected>=0?"+":"−"},
           {label:loanAmt>0?"A fully paid-off ADU":"The ADU's value",value:cm.valueEnd,sub:"Estimated contribution to your home's value ("+fD(cm.valueY1)+" when complete, growing with rent) — rent-multiplier method",color:LT.pos,icon:"+"},
-          {label:"Total return",value:cm.ret,sub:(cm.roi===null?"":cm.roi.toFixed(1)+"%/yr compound on the "+fD(total)+" project cost")+(cm.roiCash!==null?" ("+cm.roiCash.toFixed(1)+"%/yr on the "+fD(cashDownAmt)+" you put in)":", with no cash out of pocket"),color:cm.ret>=0?LT.pos:LT.neg,icon:"=",bold:true},
+          {label:"Total return",value:cm.ret,sub:cm.roi===null?"":cm.roi.toFixed(1)+"%/yr compound on the "+fD(total)+" project cost",color:cm.ret>=0?LT.pos:LT.neg,icon:"=",bold:true},
         ].map((item,i)=>(<div key={i} style={{display:"flex",alignItems:"flex-start",padding:item.bold?"14px 16px":"11px 16px",borderBottom:!item.bold?"1px solid "+LT.borderLight:"none",background:item.bold?(cm.ret>=0?LT.posBg:LT.negBg):"transparent",borderRadius:item.bold?8:0}}>
           <span style={{fontSize:item.bold?16:14,color:LT.muted,width:22,textAlign:"center",fontWeight:600,marginTop:2}}>{item.icon}</span>
           <div style={{flex:1,marginLeft:8}}>
             <div style={{fontSize:item.bold?15:13,color:item.bold?LT.text:LT.body,fontWeight:item.bold?600:500}}>{item.label}</div>
-            <div style={{fontSize:12,color:LT.muted,marginTop:2,lineHeight:1.4}}>{item.sub}</div>
+            <div style={{fontSize:13,color:LT.muted,marginTop:2,lineHeight:1.4}}>{item.sub}</div>
           </div>
-          <span style={{fontFamily:"'Fraunces',serif",fontSize:item.bold?24:17,fontWeight:700,color:item.color,marginLeft:12,whiteSpace:"nowrap"}}>{Math.round(item.value)===0?"$0":(item.value>=0?"+":"")+fK2(item.value)}</span>
+          <span style={{fontFamily:NF,fontSize:item.bold?24:17,fontWeight:700,color:item.color,marginLeft:12,whiteSpace:"nowrap"}}>{Math.round(item.value)===0?"$0":(item.value>=0?"+":"")+fK2(item.value)}</span>
         </div>))}
       </div>
       {/* What you keep going forward — not part of the total above */}
@@ -1254,8 +1403,8 @@ function ConsumerView({cm,origFeeOn,setOrigFeeOn,costRange,preparedFor,preparedB
           ["Multigenerational flexibility","House family, age in place, or change how you use it without selling"],
         ].map(([h,s])=>(
           <div key={h} style={{display:"flex",alignItems:"baseline",gap:8}}>
-            <div style={{fontSize:12,color:LT.pos,minWidth:14}}>✓</div>
-            <div><div style={{fontSize:13.5,fontWeight:600,color:LT.text}}>{h}</div><div style={{fontSize:12.5,color:LT.body,lineHeight:1.5}}>{s}</div></div>
+            <div style={{fontSize:13,color:LT.pos,minWidth:14}}>✓</div>
+            <div><div style={{fontSize:13.5,fontWeight:600,color:LT.text}}>{h}</div><div style={{fontSize:13.5,color:LT.body,lineHeight:1.5}}>{s}</div></div>
           </div>
         ))}
       </div>
@@ -1265,10 +1414,10 @@ function ConsumerView({cm,origFeeOn,setOrigFeeOn,costRange,preparedFor,preparedB
     {saleOn&&<div style={{...ltCard,padding:"22px 26px",marginBottom:20}}>
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:12,flexWrap:"wrap",marginBottom:4}}>
         <div style={secH}>What if you sold?</div>
-        <span style={{fontFamily:"'Fraunces',serif",fontSize:16,fontWeight:600,color:LT.text}}>After {saleYear} year{saleYear===1?"":"s"} of renting</span>
+        <span style={{fontFamily:NF,fontSize:16,fontWeight:600,color:LT.text}}>After {saleYear} year{saleYear===1?"":"s"} of renting</span>
       </div>
-      <button type="button" className="no-print" onClick={()=>setSaleOn(false)} style={{background:"none",border:"none",padding:0,color:LT.info,fontSize:11.5,cursor:"pointer",textDecoration:"underline",fontFamily:"inherit"}}>Not planning to sell? Hide this</button>
-      <input type="range" aria-label="Years of renting before selling" min={1} max={30} step={1} value={saleYear} onChange={e=>setSaleYear(parseInt(e.target.value))} style={{width:"100%",accentColor:LT.info,height:6,cursor:"pointer",margin:"8px 0 0"}}/>
+      <button type="button" className="no-print" onClick={()=>setSaleOn(false)} style={{background:"none",border:"none",padding:0,color:LT.info,fontSize:12.5,cursor:"pointer",textDecoration:"underline",fontFamily:"inherit"}}>Not planning to sell? Hide this</button>
+      <Range aria-label="Years of renting before selling" min={1} max={30} step={1} value={saleYear} onChange={setSaleYear}/>
       <Presets value={saleYear} onPick={setSaleYear} options={[[5,"5 yr"],[10,"10 yr"],[15,"15 yr"],[20,"20 yr"],[30,"30 yr"]]}/>
       {(()=>{const sl=cm.sale;const rows=[
         ["What the ADU adds to the sale price",sl.value,"Estimated value at "+grm+"× rent"],
@@ -1279,60 +1428,60 @@ function ConsumerView({cm,origFeeOn,setOrigFeeOn,costRange,preparedFor,preparedB
       ];return(<>
         <div style={{display:"flex",flexDirection:"column",marginTop:14}}>
           {rows.map(([l,v,sub],i)=>(<div key={i} style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:12,padding:"9px 4px",borderBottom:"1px solid "+LT.borderLight}}>
-            <div><div style={{fontSize:13,color:LT.body}}>{l}</div>{sub&&<div style={{fontSize:11.5,color:LT.muted,marginTop:1}}>{sub}</div>}</div>
-            <span style={{fontFamily:"'Fraunces',serif",fontSize:16,fontWeight:600,color:v<0?LT.warn:LT.text,whiteSpace:"nowrap"}}>{(v>0?"+":"")+fD(v)}</span>
+            <div><div style={{fontSize:13.5,color:LT.body}}>{l}</div>{sub&&<div style={{fontSize:12.5,color:LT.muted,marginTop:1}}>{sub}</div>}</div>
+            <span style={{fontFamily:NF,fontSize:16,fontWeight:600,color:v<0?LT.warn:LT.text,whiteSpace:"nowrap"}}>{(v>0?"+":"")+fD(v)}</span>
           </div>))}
           <div style={{display:"flex",justifyContent:"space-between",gap:12,padding:"10px 4px",borderBottom:"1px solid "+LT.border}}>
             <span style={{fontSize:13.5,fontWeight:600,color:LT.text}}>Cash from the sale</span>
-            <span style={{fontFamily:"'Fraunces',serif",fontSize:17,fontWeight:700,color:LT.text,whiteSpace:"nowrap"}}>{fD(sl.proceeds)}</span>
+            <span style={{fontFamily:NF,fontSize:17,fontWeight:700,color:LT.text,whiteSpace:"nowrap"}}>{fD(sl.proceeds)}</span>
           </div>
           <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:12,padding:"9px 4px"}}>
-            <div><div style={{fontSize:13,color:LT.body}}>Cash flow while you owned it</div><div style={{fontSize:11.5,color:LT.muted,marginTop:1}}>Rent after all costs, minus your down payment{cm.conPaid>0?" and construction interest":""}</div></div>
-            <span style={{fontFamily:"'Fraunces',serif",fontSize:16,fontWeight:600,color:sl.cash<0?LT.warn:LT.text,whiteSpace:"nowrap"}}>{(sl.cash>0?"+":"")+fD(sl.cash)}</span>
+            <div><div style={{fontSize:13.5,color:LT.body}}>Cash flow while you owned it</div><div style={{fontSize:12.5,color:LT.muted,marginTop:1}}>Rent after all costs, minus your down payment{cm.conPaid>0?" and construction interest":""}</div></div>
+            <span style={{fontFamily:NF,fontSize:16,fontWeight:600,color:sl.cash<0?LT.warn:LT.text,whiteSpace:"nowrap"}}>{(sl.cash>0?"+":"")+fD(sl.cash)}</span>
           </div>
           <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,padding:"14px 16px",borderRadius:8,background:sl.net>=0?LT.posBg:LT.negBg,marginTop:4}}>
-            <div><div style={{fontSize:15,fontWeight:600,color:LT.text}}>What you'd walk away with</div><div style={{fontSize:12,color:LT.muted,marginTop:2}}>{sl.roi===null?"":(sl.roi>=0?"+":"")+sl.roi.toFixed(1)+"%/yr compound on the "+fD(total)+" project cost, over "+sl.years.toFixed(1).replace(/\.0$/,"")+" years"}</div></div>
-            <span style={{fontFamily:"'Fraunces',serif",fontSize:24,fontWeight:700,color:sl.net>=0?LT.pos:LT.neg,whiteSpace:"nowrap"}}>{(sl.net>=0?"+":"")+fK2(sl.net)}</span>
+            <div><div style={{fontSize:15,fontWeight:600,color:LT.text}}>What you'd walk away with</div><div style={{fontSize:13,color:LT.muted,marginTop:2}}>{sl.roi===null?"":(sl.roi>=0?"+":"")+sl.roi.toFixed(1)+"%/yr compound on the "+fD(total)+" project cost, over "+sl.years.toFixed(1).replace(/\.0$/,"")+" years"}</div></div>
+            <span style={{fontFamily:HF,fontSize:24,fontWeight:700,color:sl.net>=0?LT.pos:LT.neg,whiteSpace:"nowrap"}}>{(sl.net>=0?"+":"")+fK2(sl.net)}</span>
           </div>
         </div>
-        <div style={{fontSize:12.5,color:LT.body,marginTop:12,lineHeight:1.55}}>
+        <div style={{fontSize:13.5,color:LT.body,marginTop:12,lineHeight:1.55}}>
           {sl.keepNet>=0?<>Or keep it: the ADU would be netting about <strong style={{color:LT.text}}>{fD(sl.keepNet)}/mo</strong> the year after{sl.bal>0?", with "+fD(sl.bal)+" still owed on the loan":", with the loan paid off"}.</>:<>Keeping it means covering about <strong style={{color:LT.text}}>{fD(-sl.keepNet)}/mo</strong> the year after.</>}
         </div>
-        <div style={{fontSize:11,color:LT.muted,marginTop:8,lineHeight:1.5}}>Simplified: the ADU is valued at its rent multiplier as its share of the home's sale price. Capital gains tax and the home-sale exclusion depend on how the sale is structured with the main house and aren't modeled{incomeTax>0?"":"; with income tax off, depreciation recapture isn't either"}. Talk to a tax professional before selling.</div>
+        <div style={{fontSize:12,color:LT.muted,marginTop:8,lineHeight:1.5}}>Simplified: the ADU is valued at its rent multiplier as its share of the home's sale price. Capital gains tax and the home-sale exclusion depend on how the sale is structured with the main house and aren't modeled{incomeTax>0?"":"; with income tax off, depreciation recapture isn't either"}. Talk to a tax professional before selling.</div>
       </>)})()}
     </div>}
 
     {/* STRESS TESTS */}
     <div style={{...ltCard,padding:"22px 26px",marginBottom:20}}>
       <div style={{...secH,marginBottom:6}}>Stress tests</div>
-      <div style={{fontSize:12.5,color:LT.body,marginBottom:14}}>How one thing going wrong would change your timeline and your return:</div>
-      <table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}>
+      <div style={{fontSize:13.5,color:LT.body,marginBottom:14}}>How one thing going wrong would change your timeline and your return:</div>
+      <table style={{width:"100%",borderCollapse:"collapse",fontSize:13.5}}>
         <thead>
           <tr style={{borderBottom:"1px solid "+LT.border}}>
-            {["Scenario","Cash positive","Payback",loanAmt>0?"Return at payoff":"Return, yr "+cm.evalYrs].map((h,i)=><th key={h} style={{textAlign:i?"right":"left",padding:"8px 4px",verticalAlign:"bottom",fontSize:11,color:LT.muted,textTransform:"uppercase",letterSpacing:"0.06em",fontWeight:600}}>{h}</th>)}
+            {["Scenario","Cash positive","Payback",loanAmt>0?"Return at payoff":"Return, yr "+cm.evalYrs].map((h,i)=><th key={h} style={{textAlign:i?"right":"left",padding:"8px 4px",verticalAlign:"bottom",fontSize:12,color:LT.muted,fontWeight:600}}>{h}</th>)}
           </tr>
         </thead>
         <tbody>
           {cm.stress.map((t,i)=>{const H=cm.evalYrs,cfCol=t.cfPlus<=3?LT.pos:t.cfPlus<=H&&!t.cfAtTerm?LT.warn:LT.neg;const poCol=t.po<=H?LT.pos:t.po<=H*1.5?LT.warn:LT.neg;const isBase=i===0;return(<tr key={i} style={{borderBottom:i<cm.stress.length-1?"1px solid "+LT.borderLight:"none",background:isBase?LT.borderLight:"transparent"}}>
             <td style={{padding:"10px 4px",color:LT.text,fontWeight:isBase?600:500}}>{t.label}</td>
-            <td style={{padding:"10px 4px",textAlign:"right",fontFamily:"'Fraunces',serif",fontWeight:600,color:cfCol}}>{t.cfPlus<=0?"Day one":fYr(t.cfPlus)+(t.cfAtTerm?"*":"")}</td>
-            <td style={{padding:"10px 4px",textAlign:"right",fontFamily:"'Fraunces',serif",fontWeight:600,color:poCol}}>{t.po===0?"Immediate":fYr(t.po)}</td>
-            <td style={{padding:"10px 4px",textAlign:"right",fontFamily:"'Fraunces',serif",fontWeight:600,color:t.ret>=0?LT.pos:LT.neg,whiteSpace:"nowrap"}}>{(t.ret>=0?"+":"")+fK2(t.ret)}{!isBase&&<div style={{fontFamily:"'DM Sans',sans-serif",fontSize:11,fontWeight:500,color:LT.muted}}>{(t.ret-cm.stress[0].ret>=0?"+":"−")+fK2(Math.abs(t.ret-cm.stress[0].ret))}</div>}</td>
+            <td style={{padding:"10px 4px",textAlign:"right",fontFamily:NF,fontWeight:600,color:cfCol}}>{t.cfPlus<=0?"Day one":fYr(t.cfPlus)+(t.cfAtTerm?"*":"")}</td>
+            <td style={{padding:"10px 4px",textAlign:"right",fontFamily:NF,fontWeight:600,color:poCol}}>{t.po===0?"Immediate":fYr(t.po)}</td>
+            <td style={{padding:"10px 4px",textAlign:"right",fontFamily:NF,fontWeight:600,color:t.ret>=0?LT.pos:LT.neg,whiteSpace:"nowrap"}}>{(t.ret>=0?"+":"")+fK2(t.ret)}{!isBase&&<div style={{fontFamily:"'DM Sans',sans-serif",fontSize:12,fontWeight:500,color:LT.muted}}>{(t.ret-cm.stress[0].ret>=0?"+":"−")+fK2(Math.abs(t.ret-cm.stress[0].ret))}</div>}</td>
           </tr>)})}
         </tbody>
       </table>
-      <div style={{fontSize:12,color:LT.muted,marginTop:14,lineHeight:1.5}}>"Cash positive" is when monthly cash flow after the loan payment{taxNote} turns positive{cm.stress.some(t=>t.cfAtTerm)?" (* = only once the loan is paid off)":""}. "Payback" is when you've gotten back everything you put in. The small figure under each return is the change from the base case. Each test changes one assumption and holds the rest; rent shortfalls and cost overruns of 15–25% are the most common surprises in published ADU projects{loanAmt>0?", and HELOC rates are variable":""}.</div>
+      <div style={{fontSize:13,color:LT.muted,marginTop:14,lineHeight:1.5}}>"Cash positive" is when monthly cash flow after the loan payment{taxNote} turns positive{cm.stress.some(t=>t.cfAtTerm)?" (* = only once the loan is paid off)":""}. "Payback" is when you've gotten back everything you put in. The small figure under each return is the change from the base case. Each test changes one assumption and holds the rest; rent shortfalls and cost overruns of 15–25% are the most common surprises in published ADU projects{loanAmt>0?", and HELOC rates are variable":""}.</div>
     </div>
     </>);})()}
 
 {/* FOOTER */}
-    <div style={{marginTop:24,padding:"14px 18px",borderRadius:8,background:LT.borderLight,fontSize:11,color:LT.muted,lineHeight:1.6}}>
+    <div style={{marginTop:24,padding:"14px 18px",borderRadius:8,background:LT.borderLight,fontSize:12,color:LT.muted,lineHeight:1.6}}>
       Estimates are for illustration only. Actual costs, rents, and returns will vary based on site conditions, local market dynamics, financing terms, and many other factors. Property value estimates use a simplified gross rent multiplier and are not a formal appraisal. Investment decisions should be made in consultation with qualified professionals.
       <div style={{marginTop:8}} className="no-print">
-        <button onClick={()=>setShowMethod(!showMethod)} style={{background:"transparent",border:"none",padding:0,color:LT.info,fontSize:11,cursor:"pointer",fontFamily:"inherit",textDecoration:"underline"}}>{showMethod?"Hide methodology ▴":"How these numbers are calculated ▾"}</button>
+        <button onClick={()=>setShowMethod(!showMethod)} style={{background:"transparent",border:"none",padding:0,color:LT.info,fontSize:12,cursor:"pointer",fontFamily:"inherit",textDecoration:"underline"}}>{showMethod?"Hide methodology ▴":"How these numbers are calculated ▾"}</button>
       </div>
-      {showMethod&&<div style={{marginTop:14,padding:"14px 16px",background:LT.card,border:"1px solid "+LT.border,borderRadius:8,fontSize:11,color:LT.body,lineHeight:1.65}}>
-        <div style={{fontSize:11,color:LT.text,fontWeight:600,marginBottom:8,textTransform:"uppercase",letterSpacing:"0.06em"}}>Methodology</div>
+      {showMethod&&<div style={{marginTop:14,padding:"14px 16px",background:LT.card,border:"1px solid "+LT.border,borderRadius:8,fontSize:12,color:LT.body,lineHeight:1.65}}>
+        <div style={{fontSize:12,color:LT.text,fontWeight:600,marginBottom:8,}}>Methodology</div>
         <div style={{marginBottom:8}}><strong style={{color:LT.text}}>Rent estimates</strong> are whatever you enter as the rent you would charge; the reference range shown beside that field uses 2025–2026 mid-range rents for a 1-bedroom ADU, scaled sub-linearly by unit size (a 2-bedroom rents for less than 2× a 1-bedroom). Custom entries use your own input. Short-term rental income is the nightly rate you set × ~30.4 nights, less unbooked nights and hosting costs.</div>
         <div style={{marginBottom:8}}><strong style={{color:LT.text}}>Construction costs</strong> are built up from line-item components (structure, foundation, site work, permits, fees, design, surveys) at 2026 mid-range defaults, plus a builder/GC margin. Garage conversions, prefab units, and high-cost markets are reflected via slider tick marks. Costs vary substantially by region and site conditions — adjust the sliders to match local builder quotes.</div>
         <div style={{marginBottom:8}}><strong style={{color:LT.text}}>Property value</strong> uses a gross rent multiplier of {grm}× monthly long-term rent — a heuristic widely cited by lenders and builders. Real appraisals use comparable sales as the primary method, and multipliers can vary substantially by market: low-cost regions trend toward 80–120×, while expensive coastal markets often run 200–300×. The default of 110× is conservative for high-rent metros.</div>
@@ -1340,7 +1489,7 @@ function ConsumerView({cm,origFeeOn,setOrigFeeOn,costRange,preparedFor,preparedB
         <div style={{marginBottom:8}}><strong style={{color:LT.text}}>Income tax</strong> is modeled on US Schedule E: rental income minus loan interest, depreciation (27.5-year straight-line on the ADU cost basis, excluding furnishings), and operating expenses. Paper losses aren't deducted against other income (the passive-loss rules); with "Carry rental losses forward" on, they offset later rental income instead. Default rate is 0% (not modeled); the Full model's marginal-tax slider applies your combined federal + state rate.</div>
         <div style={{marginBottom:8}}><strong style={{color:LT.text}}>Cash flow simulation</strong> runs month by month from project start: the construction period, then rent and loan payments together, with rent growth, expense escalation, and tax effects compounded monthly. Every figure on this page comes from that one simulation. Loan amortization uses the standard mortgage formula. Payback is when your cumulative cash position — down payment plus every month's net cash flow after loan payments and tax — returns to zero. Annual returns are compound rates.</div>
         <div style={{marginBottom:8}}><strong style={{color:LT.text}}>Construction financing</strong> follows standard draw practice: design, permits, fees and surveys are paid up front; your cash goes in before the lender funds anything; the lender then funds hard costs in monthly draws along an S-curve as work is inspected, holding back 5% retention until completion; furnishings are bought at the end. Interest accrues only on what's been drawn and is either paid monthly, added to the loan, or not charged, as set in the Full model. Construction interest is capitalized into the depreciation basis for taxes.</div>
-        <div><strong style={{color:LT.text}}>Limitations.</strong> The model does not capture construction cost overruns, regulatory changes, mortgage refinancing, depreciation recapture at sale, transaction costs at exit, jurisdiction-specific fees or incentives, short-term rental restrictions, or interactions with existing zoning. Always consult a tax professional and your local building department before committing capital.</div>
+        <div><strong style={{color:LT.text}}>Limitations.</strong> Construction overruns are covered only by the contingency and the stress tests. The model does not capture regulatory changes, refinancing, capital gains tax on a sale, jurisdiction-specific incentives, short-term rental restrictions, or interactions with existing zoning. Always consult a tax professional and your local building department before committing capital.</div>
       </div>}
     </div>
   </>);
@@ -1363,7 +1512,6 @@ function App(){
   // off until they change a model field, so opening someone else's link doesn't
   // overwrite the visitor's own saved model.
   const fromShareRef=useRef(init.shared);
-  useEffect(()=>{if(init.shared)window.history.replaceState(null,"",window.location.pathname)},[init]);
   useEffect(()=>{if(!fromShareRef.current)store.set(SK,JSON.stringify({...state,view:"internal"}))},[state]);
   const copyShare=useCallback(async()=>{
     const url=shareUrlFor(state);
@@ -1381,11 +1529,14 @@ function App(){
     if(ok){setCopied(true);setTimeout(()=>setCopied(false),1800)}
     else window.prompt("Copy this link:",url);
   },[state]);
-  const set=useCallback(k=>v=>{if(k!=="view")fromShareRef.current=false;setState(s=>({...s,[k]:v}))},[]);
-  const pickType=useCallback(t=>{fromShareRef.current=false;setState(s=>({...s,...PTYPES[t].v,...PTYPES[t].f,projectType:t}))},[]);
+  // The first edit turns a shared link into the visitor's own model. Until then the link stays in the
+  // address bar, so refreshing (or a phone reloading the tab) brings the same scenario back.
+  const edited=useCallback(()=>{if(!fromShareRef.current)return;fromShareRef.current=false;window.history.replaceState(null,"",window.location.pathname)},[]);
+  const set=useCallback(k=>v=>{if(k!=="view")edited();setState(s=>({...s,[k]:v}))},[edited]);
+  const pickType=useCallback(t=>{edited();setState(s=>({...s,...PTYPES[t].v,...PTYPES[t].f,projectType:t}))},[edited]);
   // Switching to dollar amounts starts the sliders at what the site facts produced, so nothing jumps.
-  const setSiteMode=useCallback(m=>{fromShareRef.current=false;setState(s=>m==="dollars"&&s.siteMode!=="dollars"?{...s,siteMode:m,...siteDollars(siteFromFacts(s,s.sqft))}:{...s,siteMode:m})},[]);
-  const{projectType,siteMode,sqft,cpsf,permits,hookup,hardscape,design,contingency,markup,rentalMode,strADR,strGrowth,strCosts,strVacancy,strMonths,furnishing,cashDown,origFeeOn,origFee,rate,term,buildMonths,conIntMode,conPremium,horizon,taxRate,taxGrowth,insurance,insGrowth,maint,vacancy,mgmt,growth,grm,clientName,clientAddr,prepName,prepCompany,reportNotes,hookupCity,saleOn,saleYear,sellCost,incomeTax,lossCarry,firmOn,firm,customRent,customName,view}=state;
+  const setSiteMode=useCallback(m=>{edited();setState(s=>m==="dollars"&&s.siteMode!=="dollars"?{...s,siteMode:m,...siteDollars(siteFromFacts(s,s.sqft))}:{...s,siteMode:m})},[edited]);
+  const{projectType,siteMode,sqft,cpsf,permits,hookup,hardscape,design,contingency,markup,rentalMode,strADR,strGrowth,strCosts,strVacancy,strMonths,furnishing,cashDown,origFeeOn,origFee,rate,term,buildMonths,conIntMode,conPremium,horizon,taxRate,taxGrowth,insurance,insGrowth,maint,vacancy,mgmt,growth,grm,clientName,clientAddr,prepName,prepCompany,reportNotes,hookupCity,saleOn,irrOn,saleYear,sellCost,incomeTax,lossCarry,firmOn,firm,customRent,customName,view}=state;
   const isSTR=rentalMode==="str",isHybrid=rentalMode==="hybrid",isLTR=rentalMode==="ltr";
   const ptype=PTYPES[projectType]||PTYPES.detached;
   // Site work: from the site facts, or the dollar sliders when the user prefers to enter amounts.
@@ -1404,7 +1555,9 @@ function App(){
   const bc=budgetConfidence({structure:buildCost,foundation,sitePrep,utilTrench,electrical,hardscape,permits,hookup,design,surveys,furnishing},firm,markup,contingencyAmt);
   const subtotal=buildCost+siteCost+softCostBase+contingencyAmt,markupAmt=Math.round(markupBase*(markup/100));
   const assetCost=subtotal+markupAmt;
-  const origFeeAmt=origFeeOn?Math.round(assetCost*(origFee/100)):0;
+  // An origination fee comes with a loan, so an all-cash project never pays one.
+  const feePctNow=origFeeOn&&cashDown<100?origFee:0;
+  const origFeeAmt=Math.round(assetCost*(feePctNow/100));
   // The estimate as a range: P10–P90 of the build cost (line items), plus any loan fee. With budget
   // tracking off, every line is treated as a rough estimate.
   const r1k=x=>Math.round(x/1000)*1000;
@@ -1420,8 +1573,8 @@ function App(){
   // building — they're excluded from the 27.5-year depreciation basis.
   const furnBasis=Math.round(furnishing*(1+markup/100));
   const depBasis=Math.max(0,assetCost-furnBasis);
-  // Paid at the start of construction: design, permits, utility fees, surveys (with markup) and any loan fee.
-  const spendUp=Math.round((permits+hookup+design+surveys)*(1+markup/100))+origFeeAmt;
+  // Paid at the start of construction, along with any loan fee: design, permits, utility fees and surveys (with markup).
+  const softUp=Math.round((permits+hookup+design+surveys)*(1+markup/100));
 
   // What the US-average 1-bed base scales to at this size — the fallback rent and
   // the sanity anchor shown in the rent field's help text.
@@ -1438,22 +1591,58 @@ function App(){
   const grossY1=Math.round(grossFor(ltrRent));
   const strMult=ltrRent>0?grossY1/ltrRent:1;
   // Blended STR/LTR rates: STR months use the STR costs/vacancy, LTR months use management/vacancy.
-  const stF=isSTR?1:isHybrid?strMonths/12:0;
+  // Each rate is a share of revenue, so the blend is weighted by the revenue each strategy brings in
+  // (four peak months can earn half the year's rent), not by the number of months.
+  const stRev=isSTR?strGross:isHybrid?strMonths*strGross/12:0,grossRaw=grossFor(ltrRent);
+  const stF=grossRaw>0?stRev/grossRaw:0;
   const vacPct=(vacancy*(1-stF)+strVacancy*stF)/100;
-  const opPct=(maint+mgmt*(1-stF)+strCosts*stF)/100;
+  const stC=stF*(1-strVacancy/100)/(1-vacPct); // STR share of the rent actually collected
+  const opPct=(maint+mgmt*(1-stC)+strCosts*stC)/100;
   const effG=(growth*(1-stF)+strGrowth*stF)/100;
   const mPT=(assetCost*(taxRate/100))/12,mIns=(insBase*(insurance/100))/12;
 
   // Every result on the page comes from runModel. Stress tests rerun it with one assumption shocked.
   const mdl=useMemo(()=>{
     const mk=({rentMult=1,costMult=1,rateAdd=0,leaseUp=0,conMode=conIntMode,rateAbs=rate,termYr=term,downPct=cashDown,feePct=origFeeOn?origFee:0}={})=>{
-      const aC=assetCost*costMult,tot=aC+Math.round(aC*(feePct/100)),down=Math.round(tot*(downPct/100));
+      const aC=assetCost*costMult,fee=downPct<100?Math.round(aC*(feePct/100)):0,tot=aC+fee,down=Math.round(tot*(downPct/100));
       return runModel({loanAmt:tot-down,cashDown:down,annRate:(rateAbs+rateAdd)/100,termYr,leaseUp,buildMo:buildMonths,grossY1:grossY1*rentMult,collectPct:1-vacPct,opPct,
         mPTY1:(aC*(taxRate/100))/12,mInsY1:(insBase*costMult*(insurance/100))/12,rentGrowth:effG,taxGrowthA:taxGrowth/100,insGrowthA:insGrowth/100,taxMarg:incomeTax/100,lossCarry,
-        depBasis:Math.max(0,aC-furnBasis*costMult),valueY1:ltrRent*grm,valueGrowth:growth/100,
-        conMode,conRate:(rateAbs+rateAdd+conPremium)/100,spendUp:spendUp*costMult,spendEnd:furnBasis*costMult});
+        depBasis:Math.max(0,aC-furnBasis*costMult),valueY1:ltrRent*grm*(isSTR?1:rentMult),valueGrowth:growth/100, // value is a multiple of long-term rent, so a lower rent lowers it
+        conMode,conRate:(rateAbs+rateAdd+conPremium)/100,spendUp:softUp*costMult+fee,spendEnd:furnBasis*costMult});
     };
     const base=mk();
+    const tx=incomeTax/100;
+    // Selling after y years of renting: the ADU's value, less selling costs, the remaining loan and
+    // depreciation recapture (unrecaptured §1250 gain, taxed at the marginal rate up to 25%, and only
+    // up to the actual gain), plus the tax value of any carried-forward losses, which become
+    // deductible on a sale. Added to the cash position for the net gain.
+    const saleAt=(M,y)=>{
+      const k=buildMonths+y*12,sn=M.at(k),bal=sn.bal<1?0:sn.bal; // a sub-dollar balance is paid off
+      const costs=sn.value*sellCost/100,netPrice=sn.value-costs;
+      const gain=Math.max(0,netPrice-(M.basisTotal-sn.depTaken));
+      const recaptured=tx>0?Math.min(sn.depTaken,gain):0,recapture=recaptured*Math.min(tx,0.25);
+      const nolBenefit=tx>0&&lossCarry?sn.nol*tx:0;
+      const proceeds=netPrice-bal-recapture+nolBenefit;
+      return{value:sn.value,costs,costPct:sellCost,bal,recaptured,recapture,nolBenefit,proceeds,cash:sn.cash,net:proceeds+sn.cash,years:k/12,keepNet:M.year(y+1).net};
+    };
+    // IRR of owning for y rental years and then selling: every month's cash in or out, plus the sale.
+    const irrFor=(M,y)=>{
+      const k=buildMonths+y*12,flows=[M.snap[0].cash];
+      for(let i=1;i<=k;i++)flows.push(M.snap[i].cash-M.snap[i-1].cash);
+      // Total the dollars before the sale is added, or the last month's shortfall would be netted out of both.
+      const p=saleAt(M,y).proceeds;let put=Math.max(0,-p),got=Math.max(0,p);
+      for(const x of flows){if(x<0)put-=x;else got+=x}
+      flows[k]+=p;
+      return{...irrOf(flows),put,got};
+    };
+    const sale=saleAt(base,saleYear);
+    // "Your money" is the rate on the owner's own cash; "project" is the same ADU bought with no loan,
+    // which shows whether the loan is helping or hurting.
+    const irr=irrOn?(()=>{
+      const cashM=loanAmt>0?mk({downPct:100}):base;
+      const ys=[...new Set([5,10,15,20,30,saleYear])].sort((a,b)=>a-b);
+      return{years:saleYear,sale,rows:ys.map(y=>({y,you:irrFor(base,y),proj:irrFor(cashM,y)}))};
+    })():null;
     const evalAt=buildMonths+(loanAmt>0?term:horizon)*12;
     const stress=[
       {label:"Base case"},
@@ -1467,12 +1656,12 @@ function App(){
     // Each construction-interest option, so the choice can show what it means in dollars.
     const conAlt=loanAmt>0&&buildMonths>0?Object.fromEntries(["paid","cap","none"].map(m=>[m,m===conIntMode?base:mk({conMode:m})])):null;
     // Financing comparison: the current setup plus each enabled alternative, at fixed horizons.
-    const summarize=(r,c)=>({...c,pmt:r.pmt,y1:r.year(1).net,cfPlus:r.cfPlus,po:r.po,interest:r.months.reduce((t,m)=>t+m.interest,0)+r.conInterest,net15:r.at(180).tot,net30:r.at(360).tot});
-    const cmp=state.cmpOn?[summarize(base,{key:"cur",name:"Your setup",rate,term,down:cashDown,fee:origFeeOn?origFee:0}),
+    const summarize=(r,c)=>({...c,irr:irrOn?irrFor(r,saleYear):null,irrYr:saleYear,pmt:r.pmt,y1:r.year(1).net,cfPlus:r.cfPlus,po:r.po,interest:r.months.reduce((t,m)=>t+m.interest,0)+r.conInterest,net15:r.at(180).tot,net30:r.at(360).tot});
+    const cmp=state.cmpOn?[summarize(base,{key:"cur",name:"Your setup",rate,term,down:cashDown,fee:feePctNow}),
       ...CMP_ALTS.filter(a=>state["cmp"+a+"On"]).map(a=>{const c={key:a,name:state["cmp"+a+"Name"]||"Option "+a,rate:state["cmp"+a+"Rate"],term:state["cmp"+a+"Term"],down:state["cmp"+a+"Down"],fee:state["cmp"+a+"Fee"]};
         return summarize(mk({rateAbs:c.rate,termYr:c.term,downPct:c.down,feePct:c.fee}),c)})]:null;
-    return{base,stress,conAlt,cmp};
-  },[state,lossCarry,loanAmt,horizon,assetCost,origFeeOn,origFee,cashDown,rate,term,buildMonths,conIntMode,conPremium,spendUp,grossY1,vacPct,opPct,taxRate,insurance,insBase,effG,taxGrowth,insGrowth,incomeTax,furnBasis,ltrRent,grm,growth]);
+    return{base,stress,conAlt,cmp,sale,irr};
+  },[state,lossCarry,loanAmt,horizon,assetCost,origFeeOn,origFee,cashDown,rate,term,buildMonths,conIntMode,conPremium,softUp,grossY1,vacPct,opPct,taxRate,insurance,insBase,effG,taxGrowth,insGrowth,incomeTax,furnBasis,ltrRent,grm,growth,irrOn,saleYear,sellCost,isSTR,feePctNow]);
   const M0=mdl.base;
   // The permanent-loan payment, including any construction interest added to the loan.
   const loanPmt=M0.pmt;
@@ -1483,7 +1672,6 @@ function App(){
   const end=M0.at(evalK);
   const ret=end.tot;
   const roi=annualized(ret,total,horizonYrs);
-  const roiCash=cashDownAmt>0?annualized(ret,cashDownAmt,horizonYrs):null;
 
   // First-month (year-1) snapshot for the Full model's metric cards.
   const r={rent:grossY1,net:first.noi,sur:first.noi-loanPmt,cov:loanPmt>0?(first.noi/loanPmt)*100:null,cfPlus:M0.cfPlus,cfAtTerm:M0.cfAtTerm,po:M0.po,eq:ltrRent*grm,ret,roi};
@@ -1520,24 +1708,12 @@ function App(){
       valueY1:ltrRent*grm,valueEnd:end.value,subsidies:M0.subsidies,
       // Operating cash flow only — construction interest paid out of pocket is shown on its own line.
       cashCollected:end.cash+cashDownAmt+M0.conPaid,conPaid:M0.conPaid,conCap:M0.conCap,
-      ret,roi,roiCash,stress:mdl.stress,
-      // Selling after saleYear years of renting: the ADU's value, less selling costs, the remaining
-      // loan and depreciation recapture (unrecaptured §1250 gain, taxed at the marginal rate up to
-      // 25%, and only up to the actual gain), plus the tax value of any carried-forward losses,
-      // which become deductible on a sale. Added to the cash position for the net gain.
-      sale:(()=>{
-        const k=buildMonths+saleYear*12,sn0=M0.at(k),sn={...sn0,bal:sn0.bal<1?0:sn0.bal},tx=incomeTax/100; // a sub-dollar balance is paid off
-        const costs=sn.value*sellCost/100,netPrice=sn.value-costs;
-        const gain=Math.max(0,netPrice-(M0.basisTotal-sn.depTaken));
-        const recaptured=tx>0?Math.min(sn.depTaken,gain):0,recapture=recaptured*Math.min(tx,0.25);
-        const nolBenefit=tx>0&&lossCarry?sn.nol*tx:0;
-        const proceeds=netPrice-sn.bal-recapture+nolBenefit,net=proceeds+sn.cash;
-        return{value:sn.value,costs,costPct:sellCost,bal:sn.bal,recaptured,recapture,nolBenefit,proceeds,cash:sn.cash,net,years:k/12,roi:annualized(net,total,k/12),keepNet:M0.year(saleYear+1).net};
-      })(),
+      ret,roi,stress:mdl.stress,
+      irr:mdl.irr,sale:{...mdl.sale,roi:annualized(mdl.sale.net,total,mdl.sale.years)},
     };
-  },[mdl,term,total,cashDownAmt,ltrRent,grm,saleYear,sellCost,incomeTax,lossCarry,evalK,evalYrs,isCash,buildMonths]);
+  },[mdl,term,total,cashDownAmt,ltrRent,grm,evalK,evalYrs,isCash,buildMonths]);
 
-  const handleReset=()=>{fromShareRef.current=false;setState(DEF);store.del(SK)};
+  const handleReset=()=>{edited();setState(DEF);store.del(SK)};
   const onResetClick=()=>{
     if(confirmReset){
       if(resetTimerRef.current)clearTimeout(resetTimerRef.current);
@@ -1548,7 +1724,6 @@ function App(){
       resetTimerRef.current=setTimeout(()=>setConfirmReset(false),3000);
     }
   };
-  const dark=view!=="consumer";
   const preparedFor=[clientName.trim(),clientAddr.trim()].filter(Boolean).join(" · ");
   const preparedBy=[prepName.trim(),prepCompany.trim()].filter(Boolean).join(", ");
 
@@ -1582,7 +1757,7 @@ function App(){
       ],
       finRows:[
         ["Down payment",cashDown===100?"All cash":fD(cashDownAmt)+" ("+cashDown+"%)"],
-        ...(loanAmt>0?[["Loan amount",fD(loanAmt)],["Rate and term",pct(rate)+"% fixed · "+term+" years"],["Monthly payment",fD(loanPmt)]]:[["Evaluation horizon",horizon+" years"]]),
+        ...(loanAmt>0?[["Loan amount",fD(loanAmt)],["Rate and term",fRate(rate)+"% fixed · "+term+" years"],["Monthly payment",fD(loanPmt)]]:[["Evaluation horizon",horizon+" years"]]),
         ["Construction period",buildMonths>0?buildMonths+" months":"None (already built)"],
         ...(loanAmt>0&&buildMonths>0?[["Construction interest",conIntMode==="none"?"Not charged":fD(M0.conInterest)+(conIntMode==="paid"?", paid monthly":", added to loan")+(conPremium>0?" (+"+conPremium+"% rate)":"")]]:[]),
       ],
@@ -1591,8 +1766,8 @@ function App(){
         ["Rent growth",pct(effG*100)+"%/yr"],
         ["Vacancy",pct(vacPct*100)+"% of gross"],
         ["Maintenance & management"+(hasSTR?" & hosting":""),pct(opPct*100)+"% of collected"],
-        ["Property tax",pct(taxRate)+"% of cost · +"+pct(taxGrowth)+"%/yr"],
-        ["Insurance",pct(insurance)+"% of "+fD(insBase)+" rebuild cost · +"+pct(insGrowth)+"%/yr"],
+        ["Property tax",fRate(taxRate)+"% of cost · +"+pct(taxGrowth)+"%/yr"],
+        ["Insurance",fRate(insurance)+"% of "+fD(insBase)+" rebuild cost · +"+pct(insGrowth)+"%/yr"],
         ["Income tax",incomeTax>0?incomeTax+"% marginal rate":"Not modeled"],
         ["Value multiplier",grm+"× monthly long-term rent"],
       ],
@@ -1605,42 +1780,32 @@ function App(){
         ...(facts?(()=>{const lc=t=>t[0].toLowerCase()+t.slice(1);return["Site work is estimated from site facts — foundation: "+lc(sf.why.foundation)+"; grading and access: "+lc(sf.why.sitePrep)+"; utilities: "+lc(sf.why.utilTrench)+"; electrical: "+lc(sf.why.electrical)+"; surveys: "+lc(sf.why.surveys)+"."]})():[]),
         ...(firmOn?["Budget confidence: "+Math.round(bc.firmedPct)+"% of line-item costs are quoted or known. P50 build cost "+fD(bc.p50)+", P80 "+fD(bc.p80)+"; the budget, with "+contingency+"% contingency, covers the build about "+Math.round(bc.coverage)+"% of the time"+(bc.suggested!==contingency?" (P80 needs "+bc.suggested+"%)":"")+"."]:[]),
         ...(saleOn?["If sold after "+saleYear+" years of renting: the ADU's estimated "+fD(cm.sale.value)+" share of the sale price, less "+sellCost+"% selling costs"+(cm.sale.bal>0?", the "+fD(cm.sale.bal)+" loan balance":"")+(cm.sale.recapture>0?" and "+fD(cm.sale.recapture)+" depreciation recapture":"")+(cm.sale.nolBenefit>0?", plus "+fD(cm.sale.nolBenefit)+" from released losses":"")+", leaves "+fD(cm.sale.proceeds)+" — a net gain of "+fD(cm.sale.net)+" including cash flow while owned. Capital gains tax isn't modeled."]:[]),
-        "Not included: solar (required on new California homes), landscaping restoration, HOA fees, refinancing, or the costs of selling.",
+        "Not included: solar (required on new California homes), landscaping restoration, HOA fees, refinancing"+(saleOn||irrOn?", or capital gains tax on a sale.":", or the costs of selling."),
       ],
     };
   })():null;
 
   return(<>
-    <div className="screen-only" style={{fontFamily:"'DM Sans',sans-serif",background:view==="consumer"?"#f8fafc":"#0d1117",color:view==="consumer"?"#0f172a":"#e6edf3",minHeight:"100vh",padding:"28px 16px",transition:"background 0.2s"}}>
-      <div style={{maxWidth:1120,margin:"0 auto"}}>
-        {/* VIEW SWITCHER — always visible; the primary choice on this page */}
-        <div className="no-print" role="tablist" aria-label="View mode" style={{display:"flex",gap:6,marginBottom:22,padding:5,borderRadius:14,border:"1px solid "+(dark?"#30363d":"#cbd5e1"),background:dark?"#0d1117":"#eef2f7"}}>
-          <button type="button" role="tab" aria-selected={view==="internal"} onClick={()=>set("view")("internal")} style={{flex:1,padding:"12px 8px",borderRadius:10,cursor:"pointer",userSelect:"none",border:"none",fontFamily:"inherit",transition:"background 0.15s",background:view==="internal"?tb:"transparent",display:"flex",flexDirection:"column",alignItems:"center",gap:2}}>
-            <span style={{fontSize:14,fontWeight:700,color:view==="internal"?"#0d1117":(dark?"#8b949e":"#64748b")}}>Full model</span>
-            <span style={{fontSize:11,fontWeight:500,color:view==="internal"?"rgba(13,17,23,0.7)":(dark?"#6e7681":"#94a3b8")}}>Every assumption, adjustable</span>
-          </button>
-          <button type="button" role="tab" aria-selected={view==="consumer"} onClick={()=>set("view")("consumer")} style={{flex:1,padding:"12px 8px",borderRadius:10,cursor:"pointer",userSelect:"none",border:"none",fontFamily:"inherit",transition:"background 0.15s",background:view==="consumer"?LT.info:"transparent",display:"flex",flexDirection:"column",alignItems:"center",gap:2}}>
-            <span style={{fontSize:14,fontWeight:700,color:view==="consumer"?"#fff":(dark?"#8b949e":"#64748b")}}>Summary</span>
-            <span style={{fontSize:11,fontWeight:500,color:view==="consumer"?"rgba(255,255,255,0.8)":(dark?"#6e7681":"#94a3b8")}}>Clean results to share</span>
-          </button>
-        </div>
+    <div className="screen-only" style={{fontFamily:NF,background:LT.bg,color:LT.text,minHeight:"100vh"}}>
+      <TopBar view={view} setView={set("view")} jump={k=>{setOpenSec(o=>({...o,[k]:true}));document.getElementById("sec-"+k)?.scrollIntoView?.({behavior:window.matchMedia?.("(prefers-reduced-motion: reduce)").matches?"auto":"smooth",block:"start"})}}/>
+      <div style={{maxWidth:1180,margin:"0 auto",padding:"26px 16px 40px"}}>
 
       {view==="internal"&&(<>
-        <PageHeader dark title="Can ADU Rent Cover the Loan?" subtitle="Estimate what the ADU will cost, compare how to finance it, and see whether the rent pays for it." copied={copied} onCopy={copyShare} onReset={onResetClick} confirmReset={confirmReset}/>
+        <PageHeader title="Can ADU Rent Cover the Loan?" subtitle="Estimate what the ADU will cost, compare how to finance it, and see whether the rent pays for it." copied={copied} onCopy={copyShare} onReset={onResetClick} confirmReset={confirmReset}/>
 
         {/* STICKY MINI SUMMARY — narrow screens only; wide screens have the sticky results column */}
-        <div className="no-print mini-bar" style={{position:"sticky",top:0,zIndex:45,background:"#0d1117",border:"1px solid #21262d",borderRadius:8,padding:"10px 16px",marginBottom:16,display:"flex",gap:20,flexWrap:"wrap",alignItems:"baseline",boxShadow:"0 6px 16px rgba(0,0,0,0.35)"}}>
-          <div style={{display:"flex",alignItems:"baseline",gap:6}}><span style={{fontSize:10.5,color:"#6e7681",textTransform:"uppercase",letterSpacing:"0.06em"}}>Total</span><span style={{fontFamily:"'Fraunces',serif",fontSize:16,fontWeight:700,color:tb}}>{fD(total)}</span></div>
-          <div style={{display:"flex",alignItems:"baseline",gap:6}}><span style={{fontSize:10.5,color:"#6e7681",textTransform:"uppercase",letterSpacing:"0.06em"}}>Payment</span><span style={{fontFamily:"'Fraunces',serif",fontSize:16,fontWeight:700,color:"#e6edf3"}}>{loanAmt>0?fD(loanPmt)+"/mo":"$0"}</span></div>
-          {(hasCustom||isSTR)&&<div style={{display:"flex",alignItems:"baseline",gap:6}}><span style={{fontSize:10.5,color:"#6e7681",textTransform:"uppercase",letterSpacing:"0.06em"}}>vs. break-even</span><span style={{fontFamily:"'Fraunces',serif",fontSize:16,fontWeight:700,color:r.rent>=beRent?gn:rd}}>{(r.rent>=beRent?"+":"")+fD(r.rent-beRent)}</span></div>}
-          {(hasCustom||isSTR)&&<div style={{display:"flex",alignItems:"baseline",gap:6}}><span style={{fontSize:10.5,color:"#6e7681",textTransform:"uppercase",letterSpacing:"0.06em"}}>Payback</span><span style={{fontFamily:"'Fraunces',serif",fontSize:16,fontWeight:700,color:r.po<=term?gn:r.po<=term*1.5?yl:rd}}>{r.po===0?"Immediate":fYr(r.po)}</span></div>}
+        <div className="no-print mini-bar" style={{position:"sticky",top:0,zIndex:45,background:LT.card,border:"1px solid "+LT.border,borderRadius:10,padding:"9px 14px",marginBottom:14,display:"flex",gap:"4px 18px",flexWrap:"wrap",alignItems:"baseline",boxShadow:"0 6px 16px rgba(20,32,46,0.12)"}}>
+          <div style={{display:"flex",alignItems:"baseline",gap:6}}><span style={{fontSize:12,color:LT.muted,}}>Total</span><span style={{fontFamily:NF,fontSize:16,fontWeight:700,color:tb}}>{fD(total)}</span></div>
+          <div style={{display:"flex",alignItems:"baseline",gap:6}}><span style={{fontSize:12,color:LT.muted,}}>Payment</span><span style={{fontFamily:NF,fontSize:16,fontWeight:700,color:LT.text}}>{loanAmt>0?fD(loanPmt)+"/mo":"$0"}</span></div>
+          {(hasCustom||isSTR)&&<div style={{display:"flex",alignItems:"baseline",gap:6}}><span style={{fontSize:12,color:LT.muted,}}>vs. break-even</span><span style={{fontFamily:NF,fontSize:16,fontWeight:700,color:r.rent>=beRent?gn:rd}}>{(r.rent>=beRent?"+":"")+fD(r.rent-beRent)}</span></div>}
+          {(hasCustom||isSTR)&&<div style={{display:"flex",alignItems:"baseline",gap:6}}><span style={{fontSize:12,color:LT.muted,}}>Payback</span><span style={{fontFamily:NF,fontSize:16,fontWeight:700,color:r.po<=evalYrs?gn:r.po<=evalYrs*1.5?yl:rd}}>{r.po===0?"Immediate":fYr(r.po)}</span></div>}
         </div>
 
         {/* PROJECT DETAILS — what this is and who it's for; shown on the Summary and the printed report */}
         <div style={{...card,padding:"14px 18px",marginBottom:16}}>
           <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:12,flexWrap:"wrap",marginBottom:10}}>
-            <span style={{fontSize:11,color:"#8b949e",textTransform:"uppercase",letterSpacing:"0.08em",fontWeight:600}}>Project details</span>
-            <span style={{fontSize:11,color:"#6e7681"}}>Optional · shown on the Summary and printed report, and included in model links</span>
+            <span style={{fontSize:14,fontWeight:700,color:LT.text}}>Project details</span>
+            <span style={{fontSize:12,color:LT.muted}}>Optional · shown on the Summary and printed report, and included in model links</span>
           </div>
           <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,180px),1fr))",gap:10}}>
             <label htmlFor="rentLoc" style={pdLabel}>Project label<input id="rentLoc" className="fld" type="text" value={customName} onChange={e=>set("customName")(e.target.value)} placeholder="e.g. Smith backyard ADU" style={pdInput}/></label>
@@ -1652,31 +1817,31 @@ function App(){
           {showNotes||reportNotes.trim()?(
             <label htmlFor="reportNotes" style={{...pdLabel,marginTop:10}}>Notes for the client<textarea id="reportNotes" className="fld" rows={3} value={reportNotes} onChange={e=>set("reportNotes")(e.target.value.slice(0,1200))} placeholder="Site-specific caveats, what's included or excluded, next steps…" style={{...pdInput,lineHeight:1.5,resize:"vertical"}}/></label>
           ):(
-            <button type="button" onClick={()=>setShowNotes(true)} style={{marginTop:8,background:"none",border:"none",padding:0,color:tb,fontSize:12,cursor:"pointer",fontFamily:"inherit"}}>+ Add notes for the client</button>
+            <button type="button" onClick={()=>setShowNotes(true)} style={{marginTop:8,background:"none",border:"none",padding:0,color:tb,fontSize:13,cursor:"pointer",fontFamily:"inherit"}}>+ Add notes for the client</button>
           )}
         </div>
 
         <div className="int-grid">
         <div className="int-inputs">
         {/* 1. CONSTRUCTION COST */}
-        <Section title="Construction cost" open={openSec.costs} onToggle={()=>toggleSec("costs")} summary={<><span style={{fontSize:11,color:"#8b949e",textTransform:"uppercase",letterSpacing:"0.08em"}}>Total est.</span><span style={{fontSize:openSec.costs?24:16,fontFamily:"'Fraunces',serif",fontWeight:700,color:tb,marginLeft:8}}>{fD(total)}</span></>}>
+        <Section title="Construction cost" id="sec-costs" n={1} open={openSec.costs} onToggle={()=>toggleSec("costs")} summary={<><span style={{fontSize:12,color:LT.muted,}}>Total est.</span><span style={{fontSize:openSec.costs?24:16,fontFamily:NF,fontWeight:700,color:tb,marginLeft:8}}>{fD(total)}</span></>}>
           <TypePicker value={projectType} onPick={pickType} custom={typeCustom}/>
 
           <SL>Unit structure</SL>
           <div style={{display:"flex",flexDirection:"column",gap:6}}>
             <TS label="ADU size" badge={utype} value={sqft} onChange={set("sqft")} typeMin={LIM.sqft[0]} typeMax={LIM.sqft[1]} min={300} max={1200} step={50} format={v=>v+" sq ft"} ticks={[{value:400,label:"Studio",color:tk},{value:600,label:"1-bed",color:tb},{value:800,label:"1–2 bed",color:tk},{value:1000,label:"Common cap",color:tk}]}/>
-            <TS label={<>Structure $/sq ft (unit only)<IT align="left" text={"Includes: framing, roofing, siding, insulation, drywall, interior finishes, flooring, cabinets, countertops, windows, doors, interior plumbing fixtures, interior electrical (wiring, outlets, lighting), HVAC, and kitchen appliances (range, dishwasher, and hood are built-in; a standard refrigerator is assumed included too, though it's technically free-standing).\n\nDoes NOT include: foundation, panel upgrades, trenching, hardscape, or furnishing — those are separate below.\n\nPublished \"all-in $/sqft\" figures often bundle site work — use a lower number here."}/></>} value={cpsf} onChange={set("cpsf")} box="Structure cost per sq ft" typeMin={LIM.cpsf[0]} typeMax={LIM.cpsf[1]} min={100} max={500} step={10} format={v=>"$"+v+"/ft²"} ticks={[{value:175,label:"Garage conv.",color:tk},{value:220,label:"Prefab",color:tb},{value:300,label:"Stick-built",color:tk},{value:400,label:"Bay Area",color:tk}]}/>
+            <TS label={<>Structure $/sq ft (unit only)<IT text={"Includes: framing, roofing, siding, insulation, drywall, interior finishes, flooring, cabinets, countertops, windows, doors, interior plumbing fixtures, interior electrical (wiring, outlets, lighting), HVAC, and kitchen appliances (range, dishwasher, and hood are built-in; a standard refrigerator is assumed included too, though it's technically free-standing).\n\nDoes NOT include: foundation, panel upgrades, trenching, hardscape, or furnishing — those are separate below.\n\nPublished \"all-in $/sqft\" figures often bundle site work — use a lower number here."}/></>} value={cpsf} onChange={set("cpsf")} box="Structure cost per sq ft" typeMin={LIM.cpsf[0]} typeMax={LIM.cpsf[1]} min={100} max={500} step={10} format={v=>"$"+v+"/ft²"} ticks={[{value:175,label:"Garage conv.",color:tk},{value:220,label:"Prefab",color:tb},{value:300,label:"Stick-built",color:tk},{value:400,label:"Bay Area",color:tk}]}/>
             <Sub label="Structure subtotal" value={buildCost}/>
           </div>
 
           <SL>Site work</SL>
-          <div style={{fontSize:12,color:"#8b949e",marginBottom:6}}>How should site work be estimated?</div>
+          <div style={{fontSize:13,color:LT.muted,marginBottom:6}}>How should site work be estimated?</div>
           <MethodSwitch label="Site work method" value={siteMode} onChange={setSiteMode} options={[
             {value:"dollars",label:"Enter dollar amounts",desc:"Type each amount — a contractor quote or your own figure — or use the sliders"},
             {value:"facts",label:"Estimate from site facts",desc:"Answer a few questions about the lot; each cost is calculated with its reason"}]}/>
           <div style={{display:"flex",flexDirection:"column",gap:6}}>
             {facts?<div style={nested}><SiteFacts s={state} set={set} sf={sf}/></div>:(<div style={{...nested,display:"flex",flexDirection:"column",gap:6}}>
-              <TS label={<>Foundation<IT align="left" text="What the structure sits on. Cheapest to priciest: pier/post (posts driven into the ground — common for smaller or elevated units), slab (a poured concrete pad — the typical default), crawl space (a raised foundation with access underneath, needed on uneven lots), and hillside engineering (retaining walls and extra structural work for a sloped site)."/></>} value={foundation} onChange={set("foundation")} box="Foundation" typeMin={LIM.foundation[0]} typeMax={LIM.foundation[1]} min={0} max={50000} step={1000} format={v=>v===0?"Existing":fD(v)} ticks={[{value:0,label:"Existing",color:gn},{value:5000,label:"Pier / post",color:gn},{value:10000,label:"Slab",color:tb},{value:18000,label:"Crawl space",color:tk},{value:35000,label:"Hillside eng.",color:rd}]}/>
+              <TS label={<>Foundation<IT text="What the structure sits on. Cheapest to priciest: pier/post (posts driven into the ground — common for smaller or elevated units), slab (a poured concrete pad — the typical default), crawl space (a raised foundation with access underneath, needed on uneven lots), and hillside engineering (retaining walls and extra structural work for a sloped site)."/></>} value={foundation} onChange={set("foundation")} box="Foundation" typeMin={LIM.foundation[0]} typeMax={LIM.foundation[1]} min={0} max={50000} step={1000} format={v=>v===0?"Existing":fD(v)} ticks={[{value:0,label:"Existing",color:gn},{value:5000,label:"Pier / post",color:gn},{value:10000,label:"Slab",color:tb},{value:18000,label:"Crawl space",color:tk},{value:35000,label:"Hillside eng.",color:rd}]}/>
               <TS label="Grading, demo & access" value={sitePrep} onChange={set("sitePrep")} box="Grading, demo & access" typeMin={LIM.sitePrep[0]} typeMax={LIM.sitePrep[1]} min={0} max={30000} step={500} format={v=>v===0?"None":fD(v)} ticks={[{value:3000,label:"Flat / clear",color:gn},{value:8000,label:"Average",color:tk},{value:15000,label:"Tight access",color:yl},{value:25000,label:"Complex",color:rd}]}/>
               <TS label="Utility trenching" value={utilTrench} onChange={set("utilTrench")} box="Utility trenching" typeMin={LIM.utilTrench[0]} typeMax={LIM.utilTrench[1]} min={0} max={30000} step={500} format={v=>v===0?"None (existing)":fD(v)} ticks={[{value:3000,label:"Short run",color:gn},{value:8000,label:"Average",color:tk},{value:15000,label:"Long / rocky",color:yl},{value:22000,label:"+sewer pump",color:rd}]}/>
               <TS label="Electrical panel upgrade" value={electrical} onChange={set("electrical")} box="Electrical panel upgrade" typeMin={LIM.electrical[0]} typeMax={LIM.electrical[1]} min={0} max={8000} step={500} format={v=>v===0?"Not needed":fD(v)} ticks={[{value:0,label:"Not needed",color:gn},{value:2000,label:"Subpanel",color:tb},{value:5000,label:"200A upgrade",color:tk},{value:7000,label:"Complex",color:yl}]}/>
@@ -1687,121 +1852,122 @@ function App(){
 
           <SL>Fees & soft costs</SL>
           <div style={{display:"flex",flexDirection:"column",gap:6}}>
-            <TS label={<>Permits, plan check & inspections<IT align="left" text={"Includes plan review and all construction inspections (foundation, framing, rough MEP, insulation, final/CO).\n\nRe-inspection fees if something fails are typically $100–$500 and come out of the builder's margin."}/></>} value={permits} onChange={set("permits")} box="Permits, plan check & inspections" typeMin={LIM.permits[0]} typeMax={LIM.permits[1]} min={0} max={30000} step={500} format={fD} ticks={[{value:3000,label:"Small / waived",color:gn},{value:7000,label:"Sacramento",color:tk},{value:12000,label:"LA",color:tk},{value:20000,label:"SF",color:rd}]}/>
-            <TS label={<>Water & sewer fees<IT align="left" text={HOOKUP_TICKS[hookupCity].note}/></>} value={hookup} onChange={set("hookup")} box="Water & sewer fees" typeMin={LIM.hookup[0]} typeMax={LIM.hookup[1]} min={0} max={60000} step={500} format={fD} ticks={HOOKUP_TICKS[hookupCity].ticks}/>
-            <div style={{display:"flex",alignItems:"center",gap:8,fontSize:11,color:"#8b949e",marginTop:-2}}>
+            <TS label={<>Permits, plan check & inspections<IT text={"Includes plan review and all construction inspections (foundation, framing, rough MEP, insulation, final/CO).\n\nRe-inspection fees if something fails are typically $100–$500 and come out of the builder's margin."}/></>} value={permits} onChange={set("permits")} box="Permits, plan check & inspections" typeMin={LIM.permits[0]} typeMax={LIM.permits[1]} min={0} max={30000} step={500} format={fD} ticks={[{value:3000,label:"Small / waived",color:gn},{value:7000,label:"Sacramento",color:tk},{value:12000,label:"LA",color:tk},{value:20000,label:"SF",color:rd}]}/>
+            <TS label={<>Water & sewer fees<IT text={HOOKUP_TICKS[hookupCity].note}/></>} value={hookup} onChange={set("hookup")} box="Water & sewer fees" typeMin={LIM.hookup[0]} typeMax={LIM.hookup[1]} min={0} max={60000} step={500} format={fD} ticks={HOOKUP_TICKS[hookupCity].ticks}/>
+            <div style={{display:"flex",alignItems:"center",gap:8,fontSize:12,color:LT.muted,marginTop:-2}}>
               <label htmlFor="hookupCity">Tick marks for</label>
-              <select id="hookupCity" value={hookupCity} onChange={e=>set("hookupCity")(e.target.value)} style={{background:"#0d1117",color:"#c9d1d9",border:"1px solid #30363d",borderRadius:6,padding:"3px 6px",fontSize:11,fontFamily:"inherit"}}>
+              <select id="hookupCity" value={hookupCity} onChange={e=>set("hookupCity")(e.target.value)} style={{background:LT.bg,color:LT.body,border:"1px solid "+LT.line,borderRadius:6,padding:"3px 6px",fontSize:12,fontFamily:"inherit"}}>
                 {Object.entries(HOOKUP_TICKS).map(([k,c])=><option key={k} value={k}>{c.label}</option>)}
               </select>
-              <span style={{color:"#6e7681"}}>· from each utility's published fees</span>
+              <span style={{color:LT.muted}}>· from each utility's published fees</span>
             </div>
             <TS label="Design & engineering" value={design} onChange={set("design")} box="Design & engineering" typeMin={LIM.design[0]} typeMax={LIM.design[1]} min={0} max={25000} step={500} format={fD} ticks={[{value:3000,label:"Pre-approved",color:gn},{value:10000,label:"Custom arch.",color:tk},{value:18000,label:"Bay Area",color:tk}]}/>
-            {facts?(<div style={{display:"flex",justifyContent:"space-between",gap:12,alignItems:"baseline"}}><div><div style={{fontSize:12,color:"#8b949e"}}>Surveys & reports</div><div style={{fontSize:11,color:"#6e7681"}}>From site facts: {sf.why.surveys}</div></div><span style={{fontSize:15,fontFamily:"'Fraunces',serif",fontWeight:600,color:"#e6edf3"}}>{surveys===0?"Not required":fD(surveys)}</span></div>):<TS label={<>Surveys & reports<IT align="left" text="A land survey confirms your property lines and where the ADU can legally sit. A soil report (geotechnical study) tells the engineer what kind of foundation the ground actually needs — required on many hillside or unstable-soil lots, skippable on a flat, already-documented one."/></>} value={surveys} onChange={set("surveys")} box="Surveys & reports" typeMin={LIM.surveys[0]} typeMax={LIM.surveys[1]} min={0} max={12000} step={500} format={v=>v===0?"Not required":fD(v)} ticks={[{value:0,label:"Not req'd",color:gn},{value:1500,label:"Survey only",color:tk},{value:3500,label:"Survey + soil",color:tb},{value:7000,label:"Full geotech",color:yl}]}/>}
-            <TS label={<>Furnishing<IT align="left" text={(hasSTR?"Furniture, linens, kitchenware, decor — everything a guest needs. The range, dishwasher, and refrigerator are already in structure $/sqft.":"Washer/dryer, furniture, or other extras beyond what the builder installs. The range, dishwasher, and refrigerator are already in structure $/sqft. Set to $0 if tenant-supplied.")+"\n\nFurnishings are not depreciated with the building in this model. Expect to replace them every 5–7 years ("+(hasSTR?"sooner with heavy guest turnover":"sooner with hard use")+") — budget for that from the maintenance reserve."}/></>} value={furnishing} onChange={set("furnishing")} box="Furnishing" typeMin={LIM.furnishing[0]} typeMax={LIM.furnishing[1]} min={0} max={25000} step={1000} format={v=>v===0?"Unfurnished":fD(v)} ticks={hasSTR?[{value:0,label:"Unfurnished",color:gn},{value:5000,label:"Basic",color:tk},{value:10000,label:"Standard",color:tb},{value:18000,label:"Design-forward",color:yl}]:[{value:0,label:"Unfurnished",color:gn},{value:1500,label:"Washer/dryer",color:tk},{value:5000,label:"Partial",color:tb},{value:12000,label:"Fully furnished",color:yl}]}/>
+            {facts?(<div style={{display:"flex",justifyContent:"space-between",gap:12,alignItems:"baseline"}}><div><div style={{fontSize:13,color:LT.muted}}>Surveys & reports</div><div style={{fontSize:12,color:LT.muted}}>From site facts: {sf.why.surveys}</div></div><span style={{fontSize:15,fontFamily:NF,fontWeight:600,color:LT.text}}>{surveys===0?"Not required":fD(surveys)}</span></div>):<TS label={<>Surveys & reports<IT text="A land survey confirms your property lines and where the ADU can legally sit. A soil report (geotechnical study) tells the engineer what kind of foundation the ground actually needs — required on many hillside or unstable-soil lots, skippable on a flat, already-documented one."/></>} value={surveys} onChange={set("surveys")} box="Surveys & reports" typeMin={LIM.surveys[0]} typeMax={LIM.surveys[1]} min={0} max={12000} step={500} format={v=>v===0?"Not required":fD(v)} ticks={[{value:0,label:"Not req'd",color:gn},{value:1500,label:"Survey only",color:tk},{value:3500,label:"Survey + soil",color:tb},{value:7000,label:"Full geotech",color:yl}]}/>}
+            <TS label={<>Furnishing<IT text={(hasSTR?"Furniture, linens, kitchenware, decor — everything a guest needs. The range, dishwasher, and refrigerator are already in structure $/sqft.":"Washer/dryer, furniture, or other extras beyond what the builder installs. The range, dishwasher, and refrigerator are already in structure $/sqft. Set to $0 if tenant-supplied.")+"\n\nFurnishings are not depreciated with the building in this model. Expect to replace them every 5–7 years ("+(hasSTR?"sooner with heavy guest turnover":"sooner with hard use")+") — budget for that from the maintenance reserve."}/></>} value={furnishing} onChange={set("furnishing")} box="Furnishing" typeMin={LIM.furnishing[0]} typeMax={LIM.furnishing[1]} min={0} max={25000} step={1000} format={v=>v===0?"Unfurnished":fD(v)} ticks={hasSTR?[{value:0,label:"Unfurnished",color:gn},{value:5000,label:"Basic",color:tk},{value:10000,label:"Standard",color:tb},{value:18000,label:"Design-forward",color:yl}]:[{value:0,label:"Unfurnished",color:gn},{value:1500,label:"Washer/dryer",color:tk},{value:5000,label:"Partial",color:tb},{value:12000,label:"Fully furnished",color:yl}]}/>
             <Sub label="Soft cost subtotal" value={softCostBase}/>
           </div>
 
           <SL>Contingency & builder margin</SL>
           <div style={{display:"flex",flexDirection:"column",gap:6}}>
-            <TS label={<>Contingency<IT align="left" text={"Percentage of hard costs (structure + site work) set aside for unforeseen items — buried utilities, soil surprises, permit re-inspections, landscaping restoration.\n\n5% is standard for straightforward builds; 10–15% for complex sites or older neighborhoods with unknown infrastructure.\n\nTurn on Budget confidence below to get a contingency suggested from how firm each cost is."}/></>} value={contingency} onChange={set("contingency")} typeMin={LIM.contingency[0]} typeMax={LIM.contingency[1]} min={0} max={20} step={1} format={v=>v===0?"None":v+"% ("+fD(contingencyAmt)+")"} ticks={[{value:0,label:"None",color:gn},{value:5,label:"Typical",color:tb},{value:10,label:"Complex",color:tk},{value:15,label:"High risk",color:yl}]}/>
-            <TS label={<>Markup on project<IT align="left" text="The general contractor's profit and overhead on top of raw materials and labor — it's how a builder stays in business, covers insurance, permits paperwork, and project management, and absorbs the risk of things going wrong. 0% (owner-builder) means you're acting as your own GC and only paying subcontractors directly."/></>} value={markup} onChange={set("markup")} typeMin={LIM.markup[0]} typeMax={LIM.markup[1]} min={0} max={40} step={1} format={v=>v===0?"Owner-builder":v+"% ("+fD(markupAmt)+")"} ticks={[{value:0,label:"Owner-builder",color:gn},{value:10,label:"Prefab co.",color:tb},{value:20,label:"Typical GC",color:tk},{value:25,label:"Design-build",color:yl},{value:35,label:"Premium",color:rd}]}/>
-            {origFeeOn&&origFeeAmt>0&&<div style={{display:"flex",justifyContent:"space-between",padding:"6px 0 1px",borderTop:"1px solid #21262d",marginTop:6}}><span style={{fontSize:11.5,color:yl}}>+ Dealer fee ({origFee}%)</span><span style={{fontSize:13,fontFamily:"'Fraunces',serif",fontWeight:600,color:yl}}>{fD(origFeeAmt)}</span></div>}
+            <TS label={<>Contingency<IT text={"Percentage of hard costs (structure + site work) set aside for unforeseen items — buried utilities, soil surprises, permit re-inspections, landscaping restoration.\n\n5% is standard for straightforward builds; 10–15% for complex sites or older neighborhoods with unknown infrastructure.\n\nTurn on Budget confidence below to get a contingency suggested from how firm each cost is."}/></>} value={contingency} onChange={set("contingency")} typeMin={LIM.contingency[0]} typeMax={LIM.contingency[1]} min={0} max={20} step={1} format={v=>v===0?"None":v+"% ("+fD(contingencyAmt)+")"} ticks={[{value:0,label:"None",color:gn},{value:5,label:"Typical",color:tb},{value:10,label:"Complex",color:tk},{value:15,label:"High risk",color:yl}]}/>
+            <TS label={<>Markup on project<IT text="The general contractor's profit and overhead on top of raw materials and labor — it's how a builder stays in business, covers insurance, permits paperwork, and project management, and absorbs the risk of things going wrong. 0% (owner-builder) means you're acting as your own GC and only paying subcontractors directly."/></>} value={markup} onChange={set("markup")} typeMin={LIM.markup[0]} typeMax={LIM.markup[1]} min={0} max={40} step={1} format={v=>v===0?"Owner-builder":v+"% ("+fD(markupAmt)+")"} ticks={[{value:0,label:"Owner-builder",color:gn},{value:10,label:"Prefab co.",color:tb},{value:20,label:"Typical GC",color:tk},{value:25,label:"Design-build",color:yl},{value:35,label:"Premium",color:rd}]}/>
+            {origFeeOn&&origFeeAmt>0&&<div style={{display:"flex",justifyContent:"space-between",padding:"6px 0 1px",borderTop:"1px solid "+LT.border,marginTop:6}}><span style={{fontSize:12.5,color:yl}}>+ Dealer fee ({origFee}%)</span><span style={{fontSize:13.5,fontFamily:NF,fontWeight:600,color:yl}}>{fD(origFeeAmt)}</span></div>}
           </div>
 
           <SL>Budget confidence</SL>
           <BudgetConfidence on={firmOn} onToggle={()=>set("firmOn")(!firmOn)} firm={firm} setFirm={set("firm")} bc={bc} contingency={contingency} setContingency={set("contingency")}/>
 
           <SL>Build time</SL>
-          <TS label={<>Construction period<IT align="left" text={"Months from permit approval to first rent check. Regular loan payments start when the ADU is finished; until then there's no rent, and interest on the funds drawn so far is set below.\n\nAll results are measured from project start, so a longer build pushes every result "+buildMonths+" months later."}/></>} value={buildMonths} onChange={set("buildMonths")} typeMin={LIM.buildMonths[0]} typeMax={LIM.buildMonths[1]} min={0} max={18} step={1} format={v=>v===0?"None (already built)":v+" months"} ticks={[{value:0,label:"Already built",color:gn},{value:4,label:"Prefab",color:tb},{value:6,label:"Typical",color:tk},{value:10,label:"Stick-built",color:yl},{value:15,label:"+permit delays",color:rd}]}/>
+          <TS label={<>Construction period<IT text={"Months from permit approval to first rent check. Regular loan payments start when the ADU is finished; until then there's no rent, and interest on the funds drawn so far is set below.\n\nAll results are measured from project start, so a longer build pushes every result "+buildMonths+" months later."}/></>} value={buildMonths} onChange={set("buildMonths")} typeMin={LIM.buildMonths[0]} typeMax={LIM.buildMonths[1]} min={0} max={18} step={1} format={v=>v===0?"None (already built)":v+" months"} ticks={[{value:0,label:"Already built",color:gn},{value:4,label:"Prefab",color:tb},{value:6,label:"Typical",color:tk},{value:10,label:"Stick-built",color:yl},{value:15,label:"+permit delays",color:rd}]}/>
 
           <SL>Where the money goes</SL>
-          <CostWaterfall dark range={costRange} steps={costSteps} total={total} buildTotal={assetCost} sqft={sqft} ptypeKey={projectType} typeNoun={ptype.noun}/>
+          <CostWaterfall range={costRange} steps={costSteps} total={total} buildTotal={assetCost} sqft={sqft} ptypeKey={projectType} typeNoun={ptype.noun}/>
         </Section>
 
         {/* 2. FINANCING */}
-        <Section title="Financing" open={openSec.financing} onToggle={()=>toggleSec("financing")} summary={loanAmt>0?<><span style={{fontSize:11,color:"#8b949e"}}>Loan amount</span><span style={{fontSize:openSec.financing?18:15,fontFamily:"'Fraunces',serif",fontWeight:700,color:tb,marginLeft:8}}>{fD(loanAmt)}</span></>:<span style={{fontSize:12,color:"#8b949e"}}>All cash</span>}>
+        <Section title="Financing" id="sec-financing" n={2} open={openSec.financing} onToggle={()=>toggleSec("financing")} summary={loanAmt>0?<><span style={{fontSize:12,color:LT.muted}}>Loan amount</span><span style={{fontSize:openSec.financing?18:15,fontFamily:NF,fontWeight:700,color:tb,marginLeft:8}}>{fD(loanAmt)}</span></>:<span style={{fontSize:13,color:LT.muted}}>All cash</span>}>
           <div style={{display:"flex",flexDirection:"column",gap:8}}>
             <TS label="Cash / equity down" value={cashDown} onChange={set("cashDown")} typeMin={LIM.cashDown[0]} typeMax={LIM.cashDown[1]} min={0} max={100} step={5} format={v=>v===0?"100% financed":v+"% ("+fD(cashDownAmt)+")"} ticks={[{value:0,label:"All loan",color:tb},{value:20,label:"20%",color:tk},{value:50,label:"50/50",color:tk},{value:100,label:"All cash",color:gn}]}/>
-            <TS label="Interest rate" value={rate} onChange={set("rate")} typeMin={LIM.rate[0]} typeMax={LIM.rate[1]} min={3} max={14} step={0.5} format={v=>v.toFixed(v%1?2:1).replace(/0$/,"")+"%"}/>
+            <TS label="Interest rate" value={rate} onChange={set("rate")} typeMin={LIM.rate[0]} typeMax={LIM.rate[1]} min={3} max={14} step={0.5} format={v=>fRate(v)+"%"}/>
             {isCash?<TS label="Years to evaluate" value={horizon} onChange={set("horizon")} typeMin={LIM.horizon[0]} typeMax={LIM.horizon[1]} min={5} max={30} step={1} format={v=>v+" years"}/>
               :<TS label="Loan term" value={term} onChange={set("term")} typeMin={LIM.term[0]} typeMax={LIM.term[1]} min={5} max={20} step={1} format={v=>v+" years"}/>}
             <div style={{marginTop:2}}>
-              <Tog on={origFeeOn} onToggle={()=>set("origFeeOn")(!origFeeOn)} label="Loan origination / dealer fee" sub={origFeeOn?"Baked into the project price — like solar, the fee is invisible to the borrower":"Off — no origination fee (e.g. HELOC, credit union loan)"}/>
-              {origFeeOn&&(
+              <Tog on={origFeeOn&&!isCash} onToggle={()=>{if(!isCash)set("origFeeOn")(!origFeeOn)}} label="Loan origination / dealer fee" sub={isCash?"Doesn't apply to an all-cash project":origFeeOn?"Baked into the project price — like solar, the fee is invisible to the borrower":"Off — no origination fee (e.g. HELOC, credit union loan)"}/>
+              {origFeeOn&&!isCash&&(
                 <div style={{marginTop:8}}>
-                  <TS label={<>Origination fee<IT align="left" text={"Works like a solar dealer fee: the lender adds "+origFee+"% to the project price. The homeowner's \"cost\" is "+fD(total)+", not "+fD(assetCost)+" — the "+fD(origFeeAmt)+" fee is embedded in the price and the loan.\n\nSolar lenders charge 10–30%; an ADU fintech might charge 5–15%. The fee lets lenders offer lower rates and front-load their return for securitization.\n\nProperty tax and depreciation are based on the actual asset cost ("+fD(assetCost)+"), not the inflated price."}/></>} value={origFee} onChange={set("origFee")} typeMin={LIM.origFee[0]} typeMax={LIM.origFee[1]} min={1} max={40} step={1} format={v=>v+"% ("+fD(origFeeAmt)+")"} ticks={[{value:2,label:"Mortgage",color:gn},{value:5,label:"Personal loan",color:tb},{value:15,label:"Solar-style",color:tk},{value:25,label:"High dealer fee",color:yl},{value:35,label:"Subprime",color:rd}]}/>
+                  <TS label={<>Origination fee<IT text={"Works like a solar dealer fee: the lender adds "+origFee+"% to the project price. The homeowner's \"cost\" is "+fD(total)+", not "+fD(assetCost)+" — the "+fD(origFeeAmt)+" fee is embedded in the price and the loan.\n\nSolar lenders charge 10–30%; an ADU fintech might charge 5–15%. The fee lets lenders offer lower rates and front-load their return for securitization.\n\nProperty tax and depreciation are based on the actual asset cost ("+fD(assetCost)+"), not the inflated price."}/></>} value={origFee} onChange={set("origFee")} typeMin={LIM.origFee[0]} typeMax={LIM.origFee[1]} min={1} max={40} step={1} format={v=>v+"% ("+fD(origFeeAmt)+")"} ticks={[{value:2,label:"Mortgage",color:gn},{value:5,label:"Personal loan",color:tb},{value:15,label:"Solar-style",color:tk},{value:25,label:"High dealer fee",color:yl},{value:35,label:"Subprime",color:rd}]}/>
                 </div>
               )}
             </div>
-            <div style={{borderTop:"1px solid #21262d",marginTop:10,paddingTop:8}}>
+            <div style={{borderTop:"1px solid "+LT.border,marginTop:10,paddingTop:8}}>
               {loanAmt>0&&buildMonths>0&&(<div style={{display:"flex",flexDirection:"column",gap:8,marginTop:12}}>
-                <div style={{fontSize:12,color:"#8b949e"}}>Interest during construction<IT align="left" text={"How construction financing works in this model:\n\nDesign, permits, utility fees and surveys are paid at the start. Your cash goes in first — lenders require it before they fund anything. The lender then funds the rest in monthly draws as work is completed and inspected, following the typical S-curve (slow start, fast framing and rough-in, slow finish work). 5% retention is held back until completion, and furnishings are bought at the end.\n\nYou pay interest only on what's been drawn, so the average balance during the build is typically 40–55% of the loan.\n\nHELOCs and most construction-to-permanent loans bill that interest monthly. Some lenders add it to the loan instead, which raises the permanent payment.\n\nFor taxes, construction interest is capitalized into the building's depreciation basis rather than deducted."}/></div>
+                <div style={{fontSize:13,color:LT.muted}}>Interest during construction<IT text={"How construction financing works in this model:\n\nDesign, permits, utility fees and surveys are paid at the start. Your cash goes in first — lenders require it before they fund anything. The lender then funds the rest in monthly draws as work is completed and inspected, following the typical S-curve (slow start, fast framing and rough-in, slow finish work). 5% retention is held back until completion, and furnishings are bought at the end.\n\nYou pay interest only on what's been drawn, so the average balance during the build is typically 40–55% of the loan.\n\nHELOCs and most construction-to-permanent loans bill that interest monthly. Some lenders add it to the loan instead, which raises the permanent payment.\n\nFor taxes, construction interest is capitalized into the building's depreciation basis rather than deducted."}/></div>
                 {(()=>{const A=mdl.conAlt,P=A.paid,C=A.cap,extra=C.pmt*term*12-(P.pmt*term*12+P.conPaid);return(
                 <MethodSwitch label="Interest during construction" value={conIntMode} onChange={set("conIntMode")} options={[
                   {value:"paid",label:"Paid monthly",desc:"You pay about "+fD(P.conPaid)+" in interest-only bills during the build, then "+fD(P.pmt)+"/mo. Usual for HELOCs and construction-to-permanent loans."},
                   {value:"cap",label:"Added to the loan",desc:"Nothing to pay during the build. The loan grows by "+fD(C.conCap)+", so the payment is "+fD(C.pmt)+"/mo — about "+fD(extra)+" more over the loan, as you pay interest on that interest."},
                   {value:"none",label:"Not charged",desc:"Only realistic if the builder or a grant carries the financing until the ADU is finished."}]}/>)})()}
-                {conIntMode!=="none"&&<TS label={<>Construction-phase rate<IT align="left" text={"Extra interest charged during the build, on top of the "+rate.toFixed(1)+"% loan rate.\n\nHELOCs keep the same rate. Construction-to-permanent loans often price the build phase 0.5–1% higher; standalone bank construction loans 1–2% higher; private/hard-money lenders more."}/></>} value={conPremium} onChange={set("conPremium")} typeMin={LIM.conPremium[0]} typeMax={LIM.conPremium[1]} min={0} max={3} step={0.25} format={v=>v===0?"Same as loan ("+rate.toFixed(1)+"%)":"+"+v+"% ("+(rate+v).toFixed(2)+"%)"} ticks={[{value:0,label:"HELOC",color:gn},{value:0.75,label:"Constr.-to-perm",color:tb},{value:1.5,label:"Bank constr.",color:tk},{value:3,label:"Private lender",color:rd}]}/>}
-                <div style={{fontSize:11,color:"#8b949e",lineHeight:1.45}}>Interest is charged only on what's been drawn — an average of {fD(M0.conAvgDrawn)} over the {buildMonths}-month build. Which option applies is usually set by the lender.</div>
+                {conIntMode!=="none"&&<TS label={<>Construction-phase rate<IT text={"Extra interest charged during the build, on top of the "+fRate(rate)+"% loan rate.\n\nHELOCs keep the same rate. Construction-to-permanent loans often price the build phase 0.5–1% higher; standalone bank construction loans 1–2% higher; private/hard-money lenders more."}/></>} value={conPremium} onChange={set("conPremium")} typeMin={LIM.conPremium[0]} typeMax={LIM.conPremium[1]} min={0} max={3} step={0.25} format={v=>v===0?"Same as loan ("+fRate(rate)+"%)":"+"+v+"% ("+fRate(rate+v)+"%)"} ticks={[{value:0,label:"HELOC",color:gn},{value:0.75,label:"Constr.-to-perm",color:tb},{value:1.5,label:"Bank constr.",color:tk},{value:3,label:"Private lender",color:rd}]}/>}
+                <div style={{fontSize:12,color:LT.muted,lineHeight:1.45}}>Interest is charged only on what's been drawn — an average of {fD(M0.conAvgDrawn)} over the {buildMonths}-month build. Which option applies is usually set by the lender.</div>
               </div>)}
             </div>
           </div>
-          <div style={{display:"flex",justifyContent:"space-between",flexWrap:"wrap",gap:10,fontSize:12,color:"#8b949e",marginTop:14,paddingTop:10,borderTop:"1px solid #21262d"}}>
-          <span>Monthly payment: <strong style={{color:"#e6edf3"}}>{loanAmt>0?fD(loanPmt)+"/mo":"$0 (all cash)"}</strong></span>
-          <span>{loanAmt>0?"Total repaid: ":"Cash invested: "}<strong style={{color:"#e6edf3"}}>{loanAmt>0?fD(loanPmt*term*12):fD(total)}</strong>{cashDown>0&&loanAmt>0&&<span> + {fD(cashDownAmt)} cash</span>}</span>
-          {M0.conInterest>0&&<span>Construction interest: <strong style={{color:"#e6edf3"}}>{fD(M0.conInterest)}</strong> {conIntMode==="paid"?"(paid during build)":"(in the loan)"}</span>}
+          <div style={{display:"flex",justifyContent:"space-between",flexWrap:"wrap",gap:10,fontSize:13,color:LT.muted,marginTop:14,paddingTop:10,borderTop:"1px solid "+LT.border}}>
+          <span>Monthly payment: <strong style={{color:LT.text}}>{loanAmt>0?fD(loanPmt)+"/mo":"$0 (all cash)"}</strong></span>
+          <span>{loanAmt>0?"Total repaid: ":"Cash invested: "}<strong style={{color:LT.text}}>{loanAmt>0?fD(loanPmt*term*12):fD(total)}</strong>{cashDown>0&&loanAmt>0&&<span> + {fD(cashDownAmt)} cash</span>}</span>
+          {M0.conInterest>0&&<span>Construction interest: <strong style={{color:LT.text}}>{fD(M0.conInterest)}</strong> {conIntMode==="paid"?"(paid during build)":"(in the loan)"}</span>}
           </div>
-          <div style={{marginTop:14,paddingTop:12,borderTop:"1px solid #21262d"}}><FinCompare state={state} set={set} cols={mdl.cmp||[]}/></div>
+          <div style={{marginTop:14,paddingTop:12,borderTop:"1px solid "+LT.border}}><FinCompare state={state} set={set} cols={mdl.cmp||[]}/></div>
         </Section>
 
         {/* 3. REVENUE — what the unit brings in, and what comes off the top of the rent */}
-        <Section title="Revenue" open={openSec.revenue} onToggle={()=>toggleSec("revenue")} summary={<><span style={{fontSize:12,color:"#8b949e"}}>{isLTR?"Long-term":isHybrid?"Seasonal hybrid":"Short-term · $"+strADR+"/night"} · </span><span style={{fontSize:openSec.revenue?18:15,fontFamily:"'Fraunces',serif",fontWeight:700,color:expPct>35?rd:expPct>28?yl:gn,marginLeft:4}}>{expPct}%</span><span style={{fontSize:12,color:"#8b949e"}}> of rent to expenses</span></>}>
+        <Section title="Revenue" id="sec-revenue" n={3} open={openSec.revenue} onToggle={()=>toggleSec("revenue")} summary={<><span style={{fontSize:13,color:LT.muted}}>{isLTR?"Long-term":isHybrid?"Seasonal hybrid":"Short-term · $"+strADR+"/night"} · </span><span style={{fontSize:openSec.revenue?18:15,fontFamily:NF,fontWeight:700,color:expPct>35?rd:expPct>28?yl:gn,marginLeft:4}}>{expPct}%</span><span style={{fontSize:13,color:LT.muted}}> of rent to expenses</span></>}>
           <ModePills label="Rental strategy" value={rentalMode} onChange={set("rentalMode")} options={[{value:"ltr",label:"Long-term"},{value:"hybrid",label:"Seasonal hybrid"},{value:"str",label:"Short-term"}]}/>
-          <div style={{fontSize:11,color:"#8b949e",lineHeight:1.4,marginTop:6}}>{isLTR?"Traditional 12-month lease to a single tenant.":isHybrid?"Short-term rental during peak season, long-term tenant the rest of the year. Rents and costs are blended across "+strMonths+" STR months and "+(12-strMonths)+" LTR months.":"Year-round Airbnb / VRBO. Higher rents, higher expenses, regulatory risk."}</div>
-          {!isSTR&&<div style={{fontSize:11,color:tb,lineHeight:1.4,marginTop:6}}>The monthly rent itself is entered at the top of the results{" "}column.</div>}
+          <div style={{fontSize:12,color:LT.muted,lineHeight:1.4,marginTop:6}}>{isLTR?"Traditional 12-month lease to a single tenant.":isHybrid?"Short-term rental during peak season, long-term tenant the rest of the year. Rents and costs are blended across "+strMonths+" STR months and "+(12-strMonths)+" LTR months.":"Year-round Airbnb / VRBO. Higher rents, higher expenses, regulatory risk."}</div>
+          {!isSTR&&<div style={{fontSize:12,color:tb,lineHeight:1.4,marginTop:6}}>The monthly rent itself is entered at the top of the results{" "}column.</div>}
           {hasSTR&&(
-            <div style={{display:"flex",flexDirection:"column",gap:6,marginTop:12,paddingTop:10,borderTop:"1px solid #21262d"}}>
+            <div style={{display:"flex",flexDirection:"column",gap:6,marginTop:12,paddingTop:10,borderTop:"1px solid "+LT.border}}>
               {isHybrid&&<TS label="Peak STR months per year" value={strMonths} onChange={set("strMonths")} typeMin={LIM.strMonths[0]} typeMax={LIM.strMonths[1]} min={1} max={6} step={1} format={v=>v+" mo STR / "+(12-v)+" mo LTR"} ticks={[{value:2,label:"Ski / holiday",color:tk},{value:3,label:"Short summer",color:tb},{value:4,label:"Full summer",color:gn},{value:6,label:"Half year",color:yl}]}/>}
               <TS label={"Average nightly rate"+(isHybrid?" (peak)":"")} value={strADR} onChange={set("strADR")} typeMin={LIM.strADR[0]} typeMax={LIM.strADR[1]} min={50} max={400} step={5} format={v=>"$"+v+"/night"} ticks={[{value:Math.round(75*scale),label:"Budget",color:tk},{value:Math.round(125*scale),label:utype+" avg",color:tb},{value:Math.round(200*scale),label:"Strong metro",color:gn},{value:Math.round(300*scale),label:"Prime / resort",color:yl}]}/>
-              {isHybrid&&<div style={{fontSize:11,color:tb,lineHeight:1.4}}>Peak months: ${strADR}/night = ~{fD(Math.round(strADR*30.4))}/mo gross (before vacancy). Off-peak months use LTR rent. Blended {strMonths}mo STR + {12-strMonths}mo LTR = effective {strMult.toFixed(2)}× LTR year-round.</div>}
-              <TS label={<>Nightly rate growth{isHybrid?" (STR months)":""}<IT align="left" text={"Annual growth in the STR average daily rate. Post-pandemic normalization has settled ADR growth at 1.5–2.5%/yr for most markets; above 3.5% is strong."+(isHybrid?" LTR months use the annual rent growth slider below.":"")+" Property value is always projected using LTR rent growth."}/></>} value={strGrowth} onChange={set("strGrowth")} typeMin={LIM.strGrowth[0]} typeMax={LIM.strGrowth[1]} min={0} max={6} step={0.5} format={v=>v===0?"Flat":"+"+v+"%/yr"} ticks={[{value:0,label:"Flat",color:rd},{value:1.5,label:"Conservative",color:tk},{value:2.5,label:"Base case",color:tb},{value:3.5,label:"Strong",color:gn},{value:5,label:"Exceptional",color:yl}]}/>
-              <TS label={<>Hosting, cleaning & management<IT align="left" text={"Platform fees + cleaning + management for STR "+(isHybrid?"months only. LTR months use the property management rate below.":"year-round. Replaces property management.")}/></>} value={strCosts} onChange={set("strCosts")} typeMin={LIM.strCosts[0]} typeMax={LIM.strCosts[1]} min={3} max={40} step={1} format={v=>v+"% of STR gross"} ticks={[{value:3,label:"Airbnb 3%",color:gn},{value:5,label:"VRBO 5%",color:tk},{value:15,label:"+cleaning",color:tb},{value:22,label:"+co-host",color:tk},{value:30,label:"Full-svc mgr",color:yl}]}/>
-              <TS label={<>Unbooked nights / vacancy<IT align="left" text={isHybrid?"Unbooked nights during STR months. LTR months use the vacancy allowance below.":"Percentage of nights unbooked year-round. LTR vacancy is much lower at 3–8%."}/></>} value={strVacancy} onChange={set("strVacancy")} typeMin={LIM.strVacancy[0]} typeMax={LIM.strVacancy[1]} min={5} max={40} step={1} format={v=>v+"% of nights"} ticks={[{value:8,label:"Hot market",color:gn},{value:15,label:"Typical",color:tb},{value:25,label:"Seasonal",color:yl},{value:35,label:"Soft / new",color:rd}]}/>
-              <div style={{fontSize:11,color:yl,lineHeight:1.4,marginTop:2}}>STR income is less predictable and subject to local regulations. Many cities require permits, cap rental days, or ban STRs outright.</div>
+              {isHybrid&&<div style={{fontSize:12,color:tb,lineHeight:1.4}}>Peak months: ${strADR}/night = ~{fD(Math.round(strADR*30.4))}/mo gross (before vacancy). Off-peak months use LTR rent. Blended {strMonths}mo STR + {12-strMonths}mo LTR = effective {strMult.toFixed(2)}× LTR year-round.</div>}
+              <TS label={<>Nightly rate growth{isHybrid?" (STR months)":""}<IT text={"Annual growth in the STR average daily rate. Post-pandemic normalization has settled ADR growth at 1.5–2.5%/yr for most markets; above 3.5% is strong."+(isHybrid?" LTR months use the annual rent growth slider below.":"")+" Property value is always projected using LTR rent growth."}/></>} value={strGrowth} onChange={set("strGrowth")} typeMin={LIM.strGrowth[0]} typeMax={LIM.strGrowth[1]} min={0} max={6} step={0.5} format={v=>v===0?"Flat":"+"+v+"%/yr"} ticks={[{value:0,label:"Flat",color:rd},{value:1.5,label:"Conservative",color:tk},{value:2.5,label:"Base case",color:tb},{value:3.5,label:"Strong",color:gn},{value:5,label:"Exceptional",color:yl}]}/>
+              <TS label={<>Hosting, cleaning & management<IT text={"Platform fees + cleaning + management for STR "+(isHybrid?"months only. LTR months use the property management rate below.":"year-round. Replaces property management.")}/></>} value={strCosts} onChange={set("strCosts")} typeMin={LIM.strCosts[0]} typeMax={LIM.strCosts[1]} min={3} max={40} step={1} format={v=>v+"% of STR gross"} ticks={[{value:3,label:"Airbnb 3%",color:gn},{value:5,label:"VRBO 5%",color:tk},{value:15,label:"+cleaning",color:tb},{value:22,label:"+co-host",color:tk},{value:30,label:"Full-svc mgr",color:yl}]}/>
+              <TS label={<>Unbooked nights / vacancy<IT text={isHybrid?"Unbooked nights during STR months. LTR months use the vacancy allowance below.":"Percentage of nights unbooked year-round. LTR vacancy is much lower at 3–8%."}/></>} value={strVacancy} onChange={set("strVacancy")} typeMin={LIM.strVacancy[0]} typeMax={LIM.strVacancy[1]} min={5} max={40} step={1} format={v=>v+"% of nights"} ticks={[{value:8,label:"Hot market",color:gn},{value:15,label:"Typical",color:tb},{value:25,label:"Seasonal",color:yl},{value:35,label:"Soft / new",color:rd}]}/>
+              <div style={{fontSize:12,color:yl,lineHeight:1.4,marginTop:2}}>STR income is less predictable and subject to local regulations. Many cities require permits, cap rental days, or ban STRs outright.</div>
             </div>
           )}
           <div style={{display:"flex",flexDirection:"column",gap:6,marginTop:12}}>
             <TS label="Annual rent growth" value={growth} onChange={set("growth")} typeMin={LIM.growth[0]} typeMax={LIM.growth[1]} min={0} max={6} step={0.5} format={v=>v===0?"Flat":"+"+v+"%/yr"} ticks={[{value:0,label:"Flat",color:rd},{value:2,label:"Low",color:tk},{value:3,label:"Avg",color:tb},{value:5,label:"Hot",color:gn}]}/>
-            {!isSTR&&<TS label={<>Vacancy allowance<IT align="left" text={"The share of rent you'd lose to the unit sitting empty — between tenants, during a re-lease, or from a late payment.\n\nIt's not a one-time cost; it's baked into every month's expected income as a haircut on the rent, since even a well-run rental rarely stays 100% occupied."}/></>} value={vacancy} onChange={set("vacancy")} typeMin={LIM.vacancy[0]} typeMax={LIM.vacancy[1]} min={0} max={12} step={1} format={v=>v+"%"} ticks={[{value:3,label:"Tight",color:gn},{value:5,label:"Average",color:tk},{value:8,label:"Soft",color:yl}]}/>}
-            {!isSTR&&<TS label={<>Property management<IT align="left" text={"What you'd pay a property manager to handle tenant screening, rent collection, and maintenance calls — as a percentage of rent.\n\n0% (Self) means you do it yourself. \"Hybrid\" is a lighter-touch service (leasing only, or occasional help); \"Full svc\" is a manager handling everything day-to-day."}/></>} value={mgmt} onChange={set("mgmt")} typeMin={LIM.mgmt[0]} typeMax={LIM.mgmt[1]} min={0} max={12} step={1} format={v=>v===0?"Self-managed":v+"% of rent"} ticks={[{value:0,label:"Self",color:gn},{value:5,label:"Hybrid",color:tk},{value:10,label:"Full svc",color:yl}]}/>}
-            <TS label={<>Maintenance reserve<IT align="left" text={"Not a specific repair bill — a percentage of rent set aside every year as a running fund for the wear and tear that comes with owning a rental: a broken water heater, a roof patch, repainting between tenants.\n\nNewer construction needs less reserve early on; older or heavily-used units need more."}/></>} value={maint} onChange={set("maint")} typeMin={LIM.maint[0]} typeMax={LIM.maint[1]} min={3} max={15} step={1} format={v=>v+"% of rent"} ticks={[{value:5,label:"New build",color:gn},{value:8,label:"Standard",color:tk},{value:12,label:"Aging",color:yl}]}/>
-            {isHybrid&&<div style={{fontSize:11,color:tb,lineHeight:1.4}}>These rates apply to the {12-strMonths} LTR months. STR months use the hosting/management rate above. Costs are blended automatically.</div>}
+            {!isSTR&&<TS label={<>Vacancy allowance<IT text={"The share of rent you'd lose to the unit sitting empty — between tenants, during a re-lease, or from a late payment.\n\nIt's not a one-time cost; it's baked into every month's expected income as a haircut on the rent, since even a well-run rental rarely stays 100% occupied."}/></>} value={vacancy} onChange={set("vacancy")} typeMin={LIM.vacancy[0]} typeMax={LIM.vacancy[1]} min={0} max={12} step={1} format={v=>v+"%"} ticks={[{value:3,label:"Tight",color:gn},{value:5,label:"Average",color:tk},{value:8,label:"Soft",color:yl}]}/>}
+            {!isSTR&&<TS label={<>Property management<IT text={"What you'd pay a property manager to handle tenant screening, rent collection, and maintenance calls — as a percentage of rent.\n\n0% (Self) means you do it yourself. \"Hybrid\" is a lighter-touch service (leasing only, or occasional help); \"Full svc\" is a manager handling everything day-to-day."}/></>} value={mgmt} onChange={set("mgmt")} typeMin={LIM.mgmt[0]} typeMax={LIM.mgmt[1]} min={0} max={12} step={1} format={v=>v===0?"Self-managed":v+"% of rent"} ticks={[{value:0,label:"Self",color:gn},{value:5,label:"Hybrid",color:tk},{value:10,label:"Full svc",color:yl}]}/>}
+            <TS label={<>Maintenance reserve<IT text={"Not a specific repair bill — a percentage of rent set aside every year as a running fund for the wear and tear that comes with owning a rental: a broken water heater, a roof patch, repainting between tenants.\n\nNewer construction needs less reserve early on; older or heavily-used units need more."}/></>} value={maint} onChange={set("maint")} typeMin={LIM.maint[0]} typeMax={LIM.maint[1]} min={3} max={15} step={1} format={v=>v+"% of rent"} ticks={[{value:5,label:"New build",color:gn},{value:8,label:"Standard",color:tk},{value:12,label:"Aging",color:yl}]}/>
+            {isHybrid&&<div style={{fontSize:12,color:tb,lineHeight:1.4}}>These rates apply to the {12-strMonths} LTR months. STR months use the hosting/management rate above. Costs are blended automatically.</div>}
           </div>
         </Section>
 
         {/* 4. TAXES & INSURANCE — the fixed costs of owning */}
-        <Section title="Taxes & insurance" open={openSec.taxes} onToggle={()=>toggleSec("taxes")} summary={<><span style={{fontSize:openSec.taxes?18:15,fontFamily:"'Fraunces',serif",fontWeight:700,color:"#e6edf3"}}>{fD((mPT+mIns)*12)}</span><span style={{fontSize:12,color:"#8b949e"}}>/yr property tax + insurance · {incomeTax===0?"income tax not modeled":incomeTax+"% income tax"}</span></>}>
+        <Section title="Taxes & insurance" id="sec-taxes" n={4} open={openSec.taxes} onToggle={()=>toggleSec("taxes")} summary={<><span style={{fontSize:openSec.taxes?18:15,fontFamily:NF,fontWeight:700,color:LT.text}}>{fD((mPT+mIns)*12)}</span><span style={{fontSize:13,color:LT.muted}}>/yr property tax + insurance · {incomeTax===0?"income tax not modeled":incomeTax+"% income tax"}</span></>}>
           <div style={{display:"flex",flexDirection:"column",gap:6}}>
-            <TS label={<>Property tax<IT align="left" text={"Annual property tax as a percentage of the ADU's assessed cost — not the whole property's value, and not the price you'd pay for rent.\n\nIn California, Prop 13 caps annual reassessment growth at 2%, which is why the default escalator below is set to match. Other states reassess closer to market value each year."}/></>} value={taxRate} onChange={set("taxRate")} typeMin={LIM.taxRate[0]} typeMax={LIM.taxRate[1]} min={0.5} max={3.0} step={0.1} format={v=>v.toFixed(1)+"% of ADU cost"} ticks={[{value:1.0,label:"CA",color:tb},{value:1.2,label:"Natl avg",color:tk},{value:2.2,label:"Texas",color:yl},{value:2.5,label:"NJ",color:rd}]}/>
+            <TS label={<>Property tax<IT text={"Annual property tax as a percentage of the ADU's assessed cost — not the whole property's value, and not the price you'd pay for rent.\n\nIn California, Prop 13 caps annual reassessment growth at 2%, which is why the default escalator below is set to match. Other states reassess closer to market value each year."}/></>} value={taxRate} onChange={set("taxRate")} typeMin={LIM.taxRate[0]} typeMax={LIM.taxRate[1]} min={0.5} max={3.0} step={0.1} format={v=>fRate(v)+"% of ADU cost"} ticks={[{value:1.0,label:"CA",color:tb},{value:1.2,label:"Natl avg",color:tk},{value:2.2,label:"Texas",color:yl},{value:2.5,label:"NJ",color:rd}]}/>
             <TS label="Property tax growth" value={taxGrowth} onChange={set("taxGrowth")} typeMin={LIM.taxGrowth[0]} typeMax={LIM.taxGrowth[1]} min={0} max={6} step={0.5} format={v=>v===0?"Flat":"+"+v+"%/yr"} ticks={[{value:0,label:"Flat",color:gn},{value:2,label:"CA Prop 13 cap",color:tb},{value:3,label:"Avg reassess",color:tk},{value:5,label:"Hot market",color:yl}]}/>
-            <TS label={<>Insurance ({fD(Math.round(insBase*insurance/100))}/yr)<IT align="left" text={"A rate on the building's replacement cost — the structure and foundation plus the builder's margin on them ("+fD(insBase)+"). Permits, fees, design, site work and furniture aren't part of dwelling coverage. Rate as a percentage of replacement cost is how insurers actually quote.\n\nLandlord policies (DP-3) run 15–25% above owner-occupied rates. Short-term rentals are excluded from standard and landlord policies — STR-specific coverage (Proper, Steadily, commercial) runs 2–3× landlord rates. Airbnb host protection is a supplement, not a replacement.\n\nCA wildfire-zone properties on the FAIR Plan can hit 1.5–2.5%."}/></>} value={insurance} onChange={set("insurance")} typeMin={LIM.insurance[0]} typeMax={LIM.insurance[1]} min={0.2} max={3.5} step={0.1} format={v=>v.toFixed(1)+"% of cost"} ticks={[{value:0.3,label:"HI / VT",color:gn},{value:0.45,label:"CA / PNW",color:tb},{value:0.65,label:"Natl avg",color:tk},{value:1.2,label:"TX / CO",color:yl},{value:1.8,label:"OK / KS / NE",color:yl},{value:2.8,label:"FL coastal",color:rd}]}/>
+            <TS label={<>Insurance ({fD(Math.round(insBase*insurance/100))}/yr)<IT text={"A rate on the building's replacement cost — the structure and foundation plus the builder's margin on them ("+fD(insBase)+"). Permits, fees, design, site work and furniture aren't part of dwelling coverage. Rate as a percentage of replacement cost is how insurers actually quote.\n\nLandlord policies (DP-3) run 15–25% above owner-occupied rates. Short-term rentals are excluded from standard and landlord policies — STR-specific coverage (Proper, Steadily, commercial) runs 2–3× landlord rates. Airbnb host protection is a supplement, not a replacement.\n\nCA wildfire-zone properties on the FAIR Plan can hit 1.5–2.5%."}/></>} value={insurance} onChange={set("insurance")} typeMin={LIM.insurance[0]} typeMax={LIM.insurance[1]} min={0.2} max={3.5} step={0.1} format={v=>fRate(v)+"% of cost"} ticks={[{value:0.3,label:"HI / VT",color:gn},{value:0.45,label:"CA / PNW",color:tb},{value:0.65,label:"Natl avg",color:tk},{value:1.2,label:"TX / CO",color:yl},{value:1.8,label:"OK / KS / NE",color:yl},{value:2.8,label:"FL coastal",color:rd}]}/>
             <TS label="Insurance growth" value={insGrowth} onChange={set("insGrowth")} typeMin={LIM.insGrowth[0]} typeMax={LIM.insGrowth[1]} min={0} max={15} step={0.5} format={v=>v===0?"Flat":"+"+v+"%/yr"} ticks={[{value:0,label:"Flat",color:gn},{value:3,label:"Inflation",color:tk},{value:6,label:"Natl recent",color:tb},{value:10,label:"CA / FL",color:yl},{value:14,label:"Crisis",color:rd}]}/>
-            <TS label={<>Marginal income tax rate<IT align="left" text={"Combined federal + state rate. Applied to taxable rental income after deducting loan interest and depreciation ("+fD(Math.round(depBasis/27.5))+"/yr).\n\nIn early years, deductions often exceed income — no tax owed. Tax grows as the loan amortizes and interest shrinks. Coverage and After loan payment are always pre-tax, first-month figures."}/></>} value={incomeTax} onChange={set("incomeTax")} typeMin={LIM.incomeTax[0]} typeMax={LIM.incomeTax[1]} min={0} max={50} step={1} format={v=>v===0?"Not modeled":v+"%"} ticks={[{value:0,label:"Not modeled",color:gn},{value:22,label:"22% fed",color:tk},{value:32,label:"32% fed",color:tb},{value:37,label:"Top fed",color:yl},{value:46,label:"+CA state",color:rd}]}/>
-            {incomeTax>0&&<Tog on={lossCarry} onToggle={()=>set("lossCarry")(!lossCarry)} label={<>Carry rental losses forward<IT align="left" text={"In the early years, loan interest and depreciation usually make the ADU show a loss on paper even when cash comes in. Most owners can't deduct that loss against their salary (the passive-loss rules phase that out above $100K–$150K of income), but the loss isn't lost: it carries forward and offsets the ADU's rental income in later years, and anything left is deductible when you sell.\n\nTurn this off to see the more conservative case where early losses are simply ignored."}/></>} sub={lossCarry?"Early paper losses offset later rental income, lowering tax in later years":"Off — early paper losses are ignored (more conservative)"}/>}
-            <div style={{fontSize:11,color:"#6e7681",lineHeight:1.45}}>For income tax, the building is written off as depreciation ({fD(Math.round(depBasis/27.5))}/yr over 27.5 years, furnishings excluded).</div>
+            <TS label={<>Marginal income tax rate<IT text={"Combined federal + state rate. Applied to taxable rental income after deducting loan interest and depreciation ("+fD(Math.round(depBasis/27.5))+"/yr).\n\nIn early years, deductions often exceed income — no tax owed. Tax grows as the loan amortizes and interest shrinks. Coverage and After loan payment are always pre-tax, first-month figures."}/></>} value={incomeTax} onChange={set("incomeTax")} typeMin={LIM.incomeTax[0]} typeMax={LIM.incomeTax[1]} min={0} max={50} step={1} format={v=>v===0?"Not modeled":v+"%"} ticks={[{value:0,label:"Not modeled",color:gn},{value:22,label:"22% fed",color:tk},{value:32,label:"32% fed",color:tb},{value:37,label:"Top fed",color:yl},{value:46,label:"+CA state",color:rd}]}/>
+            {incomeTax>0&&<Tog on={lossCarry} onToggle={()=>set("lossCarry")(!lossCarry)} label={<>Carry rental losses forward<IT text={"In the early years, loan interest and depreciation usually make the ADU show a loss on paper even when cash comes in. Most owners can't deduct that loss against their salary (the passive-loss rules phase that out above $100K–$150K of income), but the loss isn't lost: it carries forward and offsets the ADU's rental income in later years, and anything left is deductible when you sell.\n\nTurn this off to see the more conservative case where early losses are simply ignored."}/></>} sub={lossCarry?"Early paper losses offset later rental income, lowering tax in later years":"Off — early paper losses are ignored (more conservative)"}/>}
+            <div style={{fontSize:12,color:LT.muted,lineHeight:1.45}}>For income tax, the building is written off as depreciation ({fD(Math.round(depBasis/27.5))}/yr over 27.5 years, furnishings excluded).</div>
           </div>
         </Section>
 
         {/* 5. VALUE & SELLING — what the ADU is worth */}
-        <Section title="Value & selling" open={openSec.value} onToggle={()=>toggleSec("value")} summary={<><span style={{fontSize:openSec.value?18:15,fontFamily:"'Fraunces',serif",fontWeight:700,color:tb}}>{fD(ltrRent*grm)}</span><span style={{fontSize:12,color:"#8b949e"}}> when complete · {grm}× rent{saleOn?" · sale after "+saleYear+" yr":""}</span></>}>
+        <Section title="Value & selling" id="sec-value" n={5} open={openSec.value} onToggle={()=>toggleSec("value")} summary={<><span style={{fontSize:openSec.value?18:15,fontFamily:NF,fontWeight:700,color:tb}}>{fD(ltrRent*grm)}</span><span style={{fontSize:13,color:LT.muted}}> when complete · {grm}× rent{saleOn?" · sale after "+saleYear+" yr":""}</span></>}>
           <div style={{display:"flex",flexDirection:"column",gap:6}}>
-            <TS label={<>Value multiplier<IT align="left" text={"Estimates what the ADU adds to your property's value: this multiple × the monthly long-term rent (a gross rent multiplier, or GRM).\n\nAppraisers rely mainly on comparable sales and use the GRM as a cross-check. Low-cost markets run about 80–120×; expensive coastal markets 200–300×.\n\nValue drives Equity, Return and the net-equity chart, so set this for your market."}/></>} value={grm} onChange={set("grm")} typeMin={LIM.grm[0]} typeMax={LIM.grm[1]} min={50} max={400} step={5} format={v=>v+"× rent"} ticks={[{value:80,label:"Low-cost",color:tk},{value:110,label:"Typical",color:tb},{value:200,label:"Coastal",color:tk},{value:300,label:"Prime coastal",color:yl}]}/>
+            <TS label={<>Value multiplier<IT text={"Estimates what the ADU adds to your property's value: this multiple × the monthly long-term rent (a gross rent multiplier, or GRM).\n\nAppraisers rely mainly on comparable sales and use the GRM as a cross-check. Low-cost markets run about 80–120×; expensive coastal markets 200–300×.\n\nValue drives Equity, Return and the net-equity chart, so set this for your market."}/></>} value={grm} onChange={set("grm")} typeMin={LIM.grm[0]} typeMax={LIM.grm[1]} min={50} max={400} step={5} format={v=>v+"× rent"} ticks={[{value:80,label:"Low-cost",color:tk},{value:110,label:"Typical",color:tb},{value:200,label:"Coastal",color:tk},{value:300,label:"Prime coastal",color:yl}]}/>
             <Tog on={saleOn} onToggle={()=>set("saleOn")(!saleOn)} label="Include a sale scenario" sub={saleOn?"Shows what you'd walk away with if you sold — in the Summary and the printed report":"Off — for owners who plan to keep the ADU"}/>
-            {saleOn&&<div style={{...nested,display:"flex",flexDirection:"column",gap:6}}>
-              <TS label={<>Selling costs<IT align="left" text={"Agent commission plus closing costs, as a share of what the ADU adds to the sale price. Typical: 5–6% with traditional agents, less with a discount brokerage or a for-sale-by-owner sale."}/></>} value={sellCost} onChange={set("sellCost")} typeMin={LIM.sellCost[0]} typeMax={LIM.sellCost[1]} min={0} max={10} step={0.5} format={v=>v+"% of sale"} ticks={[{value:1,label:"By owner",color:gn},{value:3.5,label:"Discount agent",color:tk},{value:6,label:"Typical",color:tb},{value:8,label:"+ concessions",color:yl}]}/>
-              <TS label={<>Sell after<IT align="left" text={"Years of renting before a hypothetical sale, used for the 'What if you sold?' card in the Summary and the printed report."}/></>} value={saleYear} onChange={set("saleYear")} typeMin={LIM.saleYear[0]} typeMax={LIM.saleYear[1]} min={1} max={30} step={1} format={v=>v+" years of renting"} ticks={[{value:5,label:"5 yr",color:tk},{value:10,label:"10 yr",color:tb},{value:20,label:"20 yr",color:tk},{value:30,label:"30 yr",color:tk}]}/>
-              <div style={{fontSize:11,color:tb,lineHeight:1.45}}>If sold then: about {fD(cm.sale.proceeds)} from the sale and {(cm.sale.net>=0?"+":"")+fD(cm.sale.net)} overall after everything put in and taken out.</div>
+            <Tog on={irrOn} onToggle={()=>set("irrOn")(!irrOn)} label="Show the internal rate of return (IRR)" sub={irrOn?"The yearly rate the owner's cash earns if the ADU is sold in the year below":"Off — no IRR in the results, the Summary or the report"}/>
+            {(saleOn||irrOn)&&<div style={{...nested,display:"flex",flexDirection:"column",gap:6}}>
+              <TS label={<>Selling costs<IT text={"Agent commission plus closing costs, as a share of what the ADU adds to the sale price. Typical: 5–6% with traditional agents, less with a discount brokerage or a for-sale-by-owner sale."}/></>} value={sellCost} onChange={set("sellCost")} typeMin={LIM.sellCost[0]} typeMax={LIM.sellCost[1]} min={0} max={10} step={0.5} format={v=>v+"% of sale"} ticks={[{value:1,label:"By owner",color:gn},{value:3.5,label:"Discount agent",color:tk},{value:6,label:"Typical",color:tb},{value:8,label:"+ concessions",color:yl}]}/>
+              <TS label={<>Sell after<IT text={"Years of renting before a hypothetical sale, used for the IRR and for the 'What if you sold?' card."}/></>} value={saleYear} onChange={set("saleYear")} typeMin={LIM.saleYear[0]} typeMax={LIM.saleYear[1]} min={1} max={30} step={1} format={v=>v+" years of renting"} ticks={[{value:5,label:"5 yr",color:tk},{value:10,label:"10 yr",color:tb},{value:20,label:"20 yr",color:tk},{value:30,label:"30 yr",color:tk}]}/>
+              <div style={{fontSize:12,color:tb,lineHeight:1.45}}>If sold then: about {fD(cm.sale.proceeds)} from the sale and {(cm.sale.net>=0?"+":"")+fD(cm.sale.net)} overall after everything put in and taken out.</div>
             </div>}
           </div>
         </Section>
@@ -1809,26 +1975,25 @@ function App(){
 
         <div className="int-results">
         {/* RENT YOU'D CHARGE */}
-        <div style={{...card,padding:"16px 18px",marginBottom:12,opacity:isSTR?0.45:1,pointerEvents:isSTR?"none":"auto"}}>
+        <div style={{...card,padding:"16px 18px",marginBottom:12}}>
           <div style={{display:"flex",alignItems:"baseline",gap:8,marginBottom:2}}>
-            <h3 style={{margin:0,fontSize:11,color:"#8b949e",textTransform:"uppercase",letterSpacing:"0.08em",fontWeight:600,fontFamily:"inherit"}}>What would you charge for rent?</h3>
-            {!isSTR&&!hasCustom&&<span style={{fontSize:11,color:yl,fontWeight:500}}>Required</span>}
+            <h3 style={{margin:0,fontSize:14,color:LT.text,fontWeight:700,fontFamily:"inherit"}}>{isSTR?"What would it rent for long-term?":"What would you charge for rent?"}</h3>
+            {!isSTR&&!hasCustom&&<span style={{fontSize:12,color:yl,fontWeight:500}}>Required</span>}
           </div>
-          {isSTR?(<div style={{fontSize:11,color:yl}}>Not used in STR mode — rent is set by the nightly rate above.</div>):(<>
-          <p style={{margin:"0 0 12px",fontSize:11,color:"#6e7681",lineHeight:1.5,maxWidth:640}}>
-            What you'd list this {sqft} sq ft {utype.toLowerCase()} for. For scale: about {fD(sizeAnchor)}/mo at the U.S. average, {fD(rentLo)}–{fD(rentHi)}/mo across major metros.
+          <p style={{margin:"0 0 12px",fontSize:12,color:LT.muted,lineHeight:1.5,maxWidth:640}}>
+            {isSTR?<>Your income comes from the nightly rate, but the ADU's value is based on its long-term rent. Left blank, the model uses the U.S. average for this size, {fD(sizeAnchor)}/mo.</>
+              :<>What you'd list this {sqft} sq ft {utype.toLowerCase()} for. For scale: about {fD(sizeAnchor)}/mo at the U.S. average, {fD(rentLo)}–{fD(rentHi)}/mo across major metros.</>}
           </p>
           <div style={{display:"flex",alignItems:"flex-end",gap:16,flexWrap:"wrap"}}>
             <div style={{display:"flex",flexDirection:"column",gap:5}}>
-              <label htmlFor="rentAmt" style={{fontSize:11,color:"#8b949e",textTransform:"uppercase",letterSpacing:"0.07em",fontWeight:500}}>Monthly rent</label>
+              <label htmlFor="rentAmt" style={{fontSize:12,color:LT.muted,fontWeight:500}}>Monthly rent</label>
               <div style={{display:"flex",alignItems:"center",gap:5}}>
-                <span style={{fontSize:14,color:"#8b949e",fontFamily:"'Fraunces',serif"}}>$</span>
-                <RentInput id="rentAmt" value={customRent} onChange={set("customRent")} style={{background:"#0d1117",border:"1px solid "+(hasCustom?"#30363d":yl+"80"),borderRadius:6,padding:"7px 10px",color:"#e6edf3",fontSize:15,fontFamily:"'Fraunces',serif",width:120,outline:"none"}}/>
-                <span style={{fontSize:11,color:"#8b949e"}}>/mo</span>
+                <span style={{fontSize:14,color:LT.muted,fontFamily:NF}}>$</span>
+                <RentInput id="rentAmt" value={customRent} onChange={set("customRent")} style={{background:LT.bg,border:"1px solid "+(hasCustom||isSTR?LT.line:yl+"80"),borderRadius:6,padding:"7px 10px",color:LT.text,fontSize:15,fontFamily:NF,width:120,outline:"none"}}/>
+                <span style={{fontSize:12,color:LT.muted}}>/mo</span>
               </div>
             </div>
           </div>
-          </>)}
         </div>
 
         {(hasCustom||isSTR)?(()=>{
@@ -1842,81 +2007,83 @@ function App(){
         <div style={{...card,padding:"18px 22px",marginBottom:12}}>
           <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-end",flexWrap:"wrap",gap:16}}>
             <div>
-              <div style={{fontSize:11,color:"#8b949e",textTransform:"uppercase",letterSpacing:"0.09em",fontWeight:600,marginBottom:4}}>Break-even rent<IT text={"Gross monthly rent that exactly covers loan payment, property tax, and insurance after vacancy and operating costs.\n\nYear 1, pre-tax. Rent growth and tax deductions are not counted here — they are what Cash-flow positive and Payback add."} align="left"/></div>
-              <div style={{fontFamily:"'Fraunces',serif",fontSize:30,fontWeight:700,color:"#e6edf3",lineHeight:1.1}}>{fD(be)}<span style={{fontSize:15,color:"#8b949e",fontWeight:400}}>/mo</span></div>
+              <div style={{fontSize:12,color:LT.muted,fontWeight:600,marginBottom:4}}>Break-even rent<IT text={"Gross monthly rent that exactly covers loan payment, property tax, and insurance after vacancy and operating costs.\n\nYear 1, pre-tax. Rent growth and tax deductions are not counted here — they are what Cash-flow positive and Payback add."}/></div>
+              <div style={{fontFamily:HF,fontSize:30,fontWeight:700,color:LT.text,lineHeight:1.1}}>{fD(be)}<span style={{fontSize:15,color:LT.muted,fontWeight:400}}>/mo</span></div>
             </div>
             <div style={{textAlign:"right"}}>
-              <div style={{fontSize:11,color:"#8b949e",textTransform:"uppercase",letterSpacing:"0.09em",fontWeight:600,marginBottom:4}}>Your rent vs. break-even</div>
-              <div style={{fontFamily:"'Fraunces',serif",fontSize:23,fontWeight:700,color:gap>=0?gn:rd,lineHeight:1.2}}>{gap>=0?"+"+fD(gap):"\u2212"+fD(Math.abs(gap))}<span style={{fontSize:13,fontWeight:400,color:"#8b949e"}}>/mo</span></div>
-              <div style={{fontSize:11,color:"#8b949e",marginTop:2}}>{gap>=0?`${Math.round(mos)}% margin of safety`:`rent must rise ${Math.round((be/Math.max(r.rent,1)-1)*100)}% to break even`}</div>
+              <div style={{fontSize:12,color:LT.muted,fontWeight:600,marginBottom:4}}>Your rent vs. break-even</div>
+              <div style={{fontFamily:HF,fontSize:23,fontWeight:700,color:gap>=0?gn:rd,lineHeight:1.2}}>{gap>=0?"+"+fD(gap):"\u2212"+fD(Math.abs(gap))}<span style={{fontSize:13.5,fontWeight:400,color:LT.muted}}>/mo</span></div>
+              <div style={{fontSize:12,color:LT.muted,marginTop:2}}>{gap>=0?`${Math.round(mos)}% margin of safety`:`rent must rise ${Math.round((be/Math.max(r.rent,1)-1)*100)}% to break even`}</div>
             </div>
           </div>
-          <div style={{marginTop:14,height:6,borderRadius:3,background:"#0d1117",overflow:"hidden",position:"relative"}}>
+          <div style={{marginTop:14,height:6,borderRadius:3,background:LT.bg,overflow:"hidden",position:"relative"}}>
             <div style={{height:"100%",width:`${Math.min(100,(r.rent/Math.max(be,1))*100)}%`,background:gap>=0?gn:rd,borderRadius:3,transition:"width 0.2s"}}/>
           </div>
-          <div style={{fontSize:10.5,color:"#8b949e",lineHeight:1.55,marginTop:8}}>{sqft} sq ft {utype.toLowerCase()}, {isSTR?<span style={{color:yl}}>${strADR}/night STR</span>:isHybrid?<span style={{color:tb}}>{strMonths}mo @ ${strADR}/night + {12-strMonths}mo LTR</span>:"long-term lease"}{growth>0&&<span style={{color:tb}}> · +{growth}%/yr rent growth</span>}{incomeTax>0&&<span style={{color:yl}}> · {incomeTax}% marginal tax</span>}{buildMonths>0&&<span style={{color:yl}}> · {buildMonths}mo build</span>}</div>
+          <div style={{fontSize:12,color:LT.muted,lineHeight:1.55,marginTop:8}}>{sqft} sq ft {utype.toLowerCase()}, {isSTR?<span style={{color:yl}}>${strADR}/night STR</span>:isHybrid?<span style={{color:tb}}>{strMonths}mo @ ${strADR}/night + {12-strMonths}mo LTR</span>:"long-term lease"}{growth>0&&<span style={{color:tb}}> · +{growth}%/yr rent growth</span>}{incomeTax>0&&<span style={{color:yl}}> · {incomeTax}% marginal tax</span>}{buildMonths>0&&<span style={{color:yl}}> · {buildMonths}mo build</span>}</div>
         </div>
 
         {/* METRICS */}
-        <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))",gap:10,marginBottom:12}}>
+        <div style={{...card,display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:1,background:LT.border,overflow:"hidden",marginBottom:12}}>
           {[
-            {k:"Rent",v:fD(r.rent)+"/mo",c:"#e6edf3",s:"Year 1, as entered"},
-            {k:"Net",l:"Net rent",v:fD(r.net)+"/mo",c:"#e6edf3",s:"After property tax, insurance, opex"},
+            {k:"Rent",v:fD(r.rent)+"/mo",c:LT.text,s:"Year 1, as entered"},
+            {k:"Net",l:"Net rent",v:fD(r.net)+"/mo",c:LT.text,s:"After property tax, insurance, opex"},
             {k:"Cov.",l:"Coverage",v:covN===null?"No loan":covN.toFixed(0)+"%",c:covC,s:covN===null?"All cash \u2014 no payment to cover":"Net rent \u00f7 loan payment"},
             {k:"+/\u2212",l:"After loan payment",v:(r.sur>=0?"+":"")+fD(r.sur)+"/mo",c:r.sur>=0?gn:rd,s:r.sur>=0?"Passive income":"Monthly subsidy"},
-            {k:"CF+",l:"Cash-flow positive",v:r.cfPlus<=0?"Now":fYr(r.cfPlus)+(r.cfAtTerm?"*":""),c:r.cfPlus<=3?gn:r.cfPlus<=term&&!r.cfAtTerm?yl:rd,s:r.cfPlus===Infinity?"Expenses outpace rent":r.cfAtTerm?"Only once the loan ends":"From project start"},
-            {k:"Payback",v:r.po===0?"Immediate":fYr(r.po),c:r.po<=term?gn:r.po<=term*1.5?yl:rd,s:r.po===0?"Never out of pocket":"Until all cash put in is back"},
+            {k:"CF+",l:"Cash-flow positive",v:r.cfPlus<=0?"Now":fYr(r.cfPlus)+(r.cfAtTerm?"*":""),c:r.cfPlus<=3?gn:r.cfPlus<=evalYrs&&!r.cfAtTerm?yl:rd,s:r.cfPlus===Infinity?"Expenses outpace rent":r.cfAtTerm?"Only once the loan ends":"From project start"},
+            {k:"Payback",v:r.po===0?"Immediate":fYr(r.po),c:r.po<=evalYrs?gn:r.po<=evalYrs*1.5?yl:rd,s:r.po===0?"Never out of pocket":"Until all cash put in is back"},
             {k:"Equity",v:fK(r.eq),c:eqC,s:`${Math.round(eqR*100)}% of project cost`},
-            {k:"Return",v:fK(r.ret),c:r.ret>0?gn:rd,s:`${pctTxt(r.roi)} on project cost · `+(roiCash!==null?`${pctTxt(roiCash)} on cash invested`:"no cash invested")},
+            {k:"Return",v:fK(r.ret),c:r.ret>0?gn:rd,s:`${pctTxt(r.roi)} on project cost`},
           ].map(m=>(
-            <div key={m.k} style={{...card,padding:"12px 14px"}}>
-              <div style={{fontSize:10.5,color:"#8b949e",textTransform:"uppercase",letterSpacing:"0.08em",fontWeight:600,marginBottom:5,display:"flex",alignItems:"center"}}>{m.l||m.k}<IT text={CI[m.k]} align="left"/></div>
-              <div style={{fontFamily:"'Fraunces',serif",fontSize:19,fontWeight:600,color:m.c,lineHeight:1.15}}>{m.v}</div>
-              <div style={{fontSize:10.5,color:"#6e7681",marginTop:4,lineHeight:1.4}}>{m.s}</div>
+            <div key={m.k} style={{background:LT.card,padding:"12px 16px"}}>
+              <div style={{fontSize:12,color:LT.muted,fontWeight:600,marginBottom:5,display:"flex",alignItems:"center"}}>{m.l||m.k}<IT text={CI[m.k]}/></div>
+              <div style={{fontFamily:HF,fontSize:19,fontWeight:600,color:m.c,lineHeight:1.15}}>{m.v}</div>
+              <div style={{fontSize:12,color:LT.muted,marginTop:4,lineHeight:1.4}}>{m.s}</div>
             </div>
           ))}
         </div>
-        {r.cfAtTerm&&<div style={{fontSize:10.5,color:yl,marginBottom:12,lineHeight:1.5}}>* Cash flow only turns positive once the {term}-year loan is paid off — rent growth alone never overtakes the payment.</div>}
-        </>);})():(<div style={{...card,padding:"32px 24px",textAlign:"center"}}><p style={{color:"#8b949e",fontSize:13,margin:0,lineHeight:1.6}}>Enter the monthly rent you'd charge above to see the results for this site. Break-even for the project as configured is <strong style={{color:"#e6edf3"}}>{fD(Math.round(beRent))}/mo</strong>.</p></div>)}
+        {r.cfAtTerm&&<div style={{fontSize:12,color:yl,marginBottom:12,lineHeight:1.5}}>* Cash flow only turns positive once the {term}-year loan is paid off — rent growth alone never overtakes the payment.</div>}
+        {cm.irr&&<IrrCard irr={cm.irr} setYear={set("saleYear")} isCash={isCash} rate={rate} sellCost={sellCost} taxed={incomeTax>0}/>}
+        </>);})():(<div style={{...card,padding:"32px 24px",textAlign:"center"}}><p style={{color:LT.muted,fontSize:13.5,margin:0,lineHeight:1.6}}>Enter the monthly rent you'd charge above to see the results for this site. Break-even for the project as configured is <strong style={{color:LT.text}}>{fD(Math.round(beRent))}/mo</strong>.</p></div>)}
         </div>
         </div>
 
         {/* LAST STEP — once costs, financing and rent are set, hand off to the homeowner Summary */}
         {(()=>{const ready=hasCustom||isSTR;
           const goRent=()=>{const el=document.getElementById("rentAmt");if(el){el.scrollIntoView?.({block:"center",behavior:"smooth"});el.focus()}};
-          const item=(k,v)=>(<span style={{whiteSpace:"nowrap"}}><span style={{color:"#6e7681"}}>{k} </span><span style={{color:"#e6edf3",fontWeight:600}}>{v}</span></span>);
-          return(<div className="no-print last-step" style={{...card,marginTop:16,padding:"18px 22px",border:"1px solid "+(ready?tb+"80":"#30363d"),display:"flex",alignItems:"center",justifyContent:"space-between",gap:"14px 24px",flexWrap:"wrap"}}>
+          const item=(k,v)=>(<span style={{whiteSpace:"nowrap"}}><span style={{color:LT.muted}}>{k} </span><span style={{color:LT.text,fontWeight:600}}>{v}</span></span>);
+          return(<div className="no-print last-step" style={{...card,marginTop:16,padding:"18px 22px",border:"1px solid "+(ready?tb+"80":LT.line),display:"flex",alignItems:"center",justifyContent:"space-between",gap:"14px 24px",flexWrap:"wrap"}}>
           <div style={{flex:"1 1 320px",minWidth:0}}>
-            <div style={{fontSize:11,color:tb,textTransform:"uppercase",letterSpacing:"0.08em",fontWeight:600,marginBottom:4}}>Last step</div>
-            <h2 style={{margin:"0 0 8px",fontFamily:"'Fraunces',serif",fontSize:20,fontWeight:700,color:"#e6edf3",letterSpacing:"-0.01em"}}>Show the homeowner the Summary</h2>
-            <div style={{fontSize:12.5,lineHeight:1.7,display:"flex",flexWrap:"wrap",columnGap:16}}>
+            <div style={{fontSize:12,color:tb,fontWeight:600,marginBottom:4}}>Last step</div>
+            <h2 style={{margin:"0 0 8px",fontFamily:HF,fontSize:20,fontWeight:700,color:LT.text,letterSpacing:"-0.01em"}}>Show the homeowner the Summary</h2>
+            <div style={{fontSize:13.5,lineHeight:1.7,display:"flex",flexWrap:"wrap",columnGap:16}}>
               {item("Cost",fD(total))}
-              {item("Financing",isCash?"All cash":fD(loanAmt)+" at "+rate+"%, "+term+" yr")}
+              {item("Financing",isCash?"All cash":fD(loanAmt)+" at "+fRate(rate)+"%, "+term+" yr")}
               {item("Rent",isSTR?"$"+strADR+"/night":hasCustom?fD(customRent)+"/mo":"not set")}
             </div>
-            <div style={{fontSize:11,color:ready?"#6e7681":yl,marginTop:6,lineHeight:1.5}}>{ready?"Check the costs and financing above, then open the Summary to share or print. Your inputs are saved in this browser.":"Enter the monthly rent to finish — the Summary needs it."}</div>
+            <div style={{fontSize:12,color:ready?LT.muted:yl,marginTop:6,lineHeight:1.5}}>{ready?"Check the costs and financing above, then open the Summary to share or print. Your inputs are saved in this browser.":"Enter the monthly rent to finish — the Summary needs it."}</div>
           </div>
-          <button type="button" onClick={ready?()=>set("view")("consumer"):goRent} style={{padding:"14px 28px",borderRadius:8,fontSize:15,fontWeight:600,letterSpacing:"0.01em",cursor:"pointer",border:"1px solid "+(ready?tb:yl+"80"),background:ready?tb:"transparent",color:ready?"#0d1117":yl,fontFamily:"inherit",boxShadow:ready?"0 1px 10px rgba(88,166,255,0.28)":"none",whiteSpace:"nowrap"}}>{ready?"Open Summary →":"Enter the rent ↑"}</button>
+          <button type="button" onClick={ready?()=>set("view")("consumer"):goRent} style={{padding:"14px 28px",borderRadius:8,fontSize:15,fontWeight:600,letterSpacing:"0.01em",cursor:"pointer",border:"1px solid "+(ready?tb:yl+"80"),background:ready?tb:"transparent",color:ready?"#fff":yl,fontFamily:"inherit",boxShadow:ready?"0 1px 10px rgba(31,78,121,0.28)":"none",whiteSpace:"nowrap"}}>{ready?"Open Summary →":"Enter the rent ↑"}</button>
         </div>);})()}
 
         {(hasCustom||isSTR)&&(<>
         {/* SOURCES */}
         <div style={{marginTop:24,...card}}>
-          <button type="button" aria-expanded={showSources} onClick={()=>setShowSources(s=>!s)} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"14px 22px",cursor:"pointer",userSelect:"none",width:"100%",background:"transparent",border:"none",borderRadius:10,fontFamily:"inherit"}} onMouseEnter={e=>e.currentTarget.style.background="rgba(255,255,255,0.03)"} onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
-            <span style={{fontSize:11,color:"#8b949e",textTransform:"uppercase",letterSpacing:"0.08em",fontWeight:500}}>Sources & data provenance</span>
-            <span style={{fontSize:13,color:"#8b949e"}}>{showSources?"▴":"▾"}</span>
+          <button type="button" aria-expanded={showSources} onClick={()=>setShowSources(s=>!s)} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"14px 22px",cursor:"pointer",userSelect:"none",width:"100%",background:"transparent",border:"none",borderRadius:10,fontFamily:"inherit"}} onMouseEnter={e=>e.currentTarget.style.background=LT.borderLight} onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
+            <span style={{fontSize:12,color:LT.muted,fontWeight:500}}>Sources & data provenance</span>
+            <span style={{fontSize:13.5,color:LT.muted}}>{showSources?"▴":"▾"}</span>
           </button>
           {showSources&&(<div style={{padding:"0 22px 18px"}}>
-            <div style={{fontSize:11,color:"#8b949e",lineHeight:1.6,marginBottom:16,maxWidth:760}}>Each source below is annotated with what it contributed to the model. Defaults and tick marks reflect cross-referenced 2025–2026 data, primarily from Terner Center academic research, IRS publications, builder cost reporting, and aggregated insurance-rate data. Where sources conflict, the model uses the median or the more conservative value.</div>
+            <div style={{fontSize:12,color:LT.muted,lineHeight:1.6,marginBottom:16,maxWidth:760}}>Each source below is annotated with what it contributed to the model. Defaults and tick marks reflect cross-referenced 2025–2026 data, primarily from Terner Center academic research, IRS publications, builder cost reporting, and aggregated insurance-rate data. Where sources conflict, the model uses the median or the more conservative value.</div>
             <div style={{display:"flex",flexDirection:"column",gap:18}}>
               {SRC.map(s=>(
                 <div key={s.cat}>
-                  <div style={{fontSize:12,fontWeight:600,color:"#e6edf3",marginBottom:8,paddingBottom:4,borderBottom:"1px solid #21262d"}}>{s.cat}</div>
+                  <div style={{fontSize:13,fontWeight:600,color:LT.text,marginBottom:8,paddingBottom:4,borderBottom:"1px solid "+LT.border}}>{s.cat}</div>
                   <div style={{display:"flex",flexDirection:"column",gap:8}}>
                     {s.links.map((l,i)=>(
-                      <div key={i} style={{paddingLeft:8,borderLeft:"2px solid #21262d"}}>
-                        <a href={l.u} target="_blank" rel="noopener noreferrer" style={{fontSize:11,color:tb,textDecoration:"none",lineHeight:1.5,fontWeight:500,display:"inline-block"}} onMouseEnter={e=>e.target.style.textDecoration="underline"} onMouseLeave={e=>e.target.style.textDecoration="none"}>{l.t} ↗</a>
-                        {l.n&&<div style={{fontSize:10.5,color:"#8b949e",lineHeight:1.6,marginTop:3}}>{l.n}</div>}
+                      <div key={i} style={{paddingLeft:8,borderLeft:"2px solid "+LT.border}}>
+                        {l.gone?<span style={{fontSize:12,color:LT.body,lineHeight:1.5,fontWeight:500}}>{l.t} <span style={{color:LT.muted,fontWeight:400}}>(page no longer online)</span></span>
+                          :<a href={l.u} target="_blank" rel="noopener noreferrer" style={{fontSize:12,color:tb,lineHeight:1.5,fontWeight:500}}>{l.t} ↗</a>}
+                        {l.n&&<div style={{fontSize:12,color:LT.muted,lineHeight:1.6,marginTop:3}}>{l.n}</div>}
                       </div>
                     ))}
                   </div>
