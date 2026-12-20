@@ -8,8 +8,11 @@ const store={
   del:k=>{try{localStorage.removeItem(k)}catch(e){}},
 };
 
-// 1BR (600 sq ft) rent range across major metros, 2025–2026 — the low/high anchors shown beside the rent field.
-const RENT_1BR_LO=1200,RENT_1BR_HI=3500,RENT_1BR_US=1900;
+// 1BR (600 sq ft) rents from HUD's FY2027 Fair Market Rents, shown beside the rent field: the
+// population-weighted U.S. average ($1,469), and roughly Cleveland ($1,050) to San Francisco ($3,003).
+// HUD sets these at the 40th percentile, utilities included. US also stands in for the long-term rent
+// of a short-term rental when none is entered.
+const RENT_1BR_LO=1050,RENT_1BR_HI=3000,RENT_1BR_US=1470;
 const rs=s=>Math.pow(s/600,0.55),ut=s=>s<450?"Studio":s<700?"1 Bed":s<950?"1–2 Bed":"2 Bed";
 const cMP=(p,r,y)=>{if(p<=0)return 0;const mr=r/12,n=y*12;if(mr===0)return p/n;return p*(mr*Math.pow(1+mr,n))/(Math.pow(1+mr,n)-1)};
 
@@ -634,7 +637,7 @@ const SRC=[
 {t:"Form 8582 Instructions — IRS",u:"https://www.irs.gov/instructions/i8582",n:"Technical reference for the passive activity loss limit calculation that the income tax slider approximates."},
 {t:"BLS Consumer Price Index — Rent of Primary Residence",u:"https://www.bls.gov/cpi/factsheets/owners-equivalent-rent-and-rent.htm",n:"Historical rent growth data (2.5–4% annualized over rolling 10-year periods). Calibrates the 3%/yr default and 'Hot' (5%) tick on the rent-growth slider."},
 {t:"Zillow Observed Rent Index (ZORI)",u:"https://www.zillow.com/research/data/",n:"Per-metro rent levels and year-over-year growth used to cross-check the metro base rents in the model."},
-{t:"HUD User Fair Market Rents (FMR)",u:"https://www.huduser.gov/portal/datasets/fmr.html",n:"Federal government 50th-percentile rent benchmark by metro and bedroom count. Used as the lower-bound check on metro rent defaults."},
+{t:"HUD User Fair Market Rents (FMR)",u:"https://www.huduser.gov/portal/datasets/fmr.html",n:"FY2027 rents by metro and bedroom count, set at the 40th percentile with utilities included. Source for the U.S. average ($1,470) and major-metro range ($1,050–$3,000) for a 1-bedroom, shown beside the rent field."},
 ]},
 {cat:"Rent Data by Metro",links:[
 {t:"Bay Area ADU Rental Income 2026 — Custom Home",u:"https://www.customhome.us/blog/adu-rental-income-guide-bay-area/",n:"Source for SF Peninsula ($3,250) and San Jose ($2,750) base rents."},
@@ -1120,7 +1123,7 @@ function ConsumerView({cm,origFeeOn,setOrigFeeOn,costRange,preparedFor,preparedB
               <RentInput id="cRent" value={customRent} onChange={setCustomRent} style={{width:"100%",background:LT.card,border:"1px solid "+(hasCustom?LT.border:LT.warn+"80"),borderRadius:6,padding:"8px 44px 8px 26px",color:LT.text,fontSize:16,fontFamily:NF,outline:"none",boxSizing:"border-box"}}/>
               <span style={{position:"absolute",right:12,top:"50%",transform:"translateY(-50%)",fontSize:13,color:LT.muted,pointerEvents:"none"}}>/mo</span>
             </div>
-            <div style={fieldNote}>What you'd list this {sqft} sq ft {utype.toLowerCase()} for. Check local listings — this size runs about {fD(sizeAnchor)}/mo at the U.S. average and {fD(rentLo)}–{fD(rentHi)}/mo across major metros.</div>
+            <div style={fieldNote}>What you'd list this {sqft} sq ft {utype.toLowerCase()} for. Check local listings — HUD's 2027 figures put this size at about {fD(sizeAnchor)}/mo on average across the U.S. and {fD(rentLo)}–{fD(rentHi)}/mo across major metros. A new unit may rent for more.</div>
           </>)}
         </div>
 
@@ -1339,7 +1342,7 @@ function ConsumerView({cm,origFeeOn,setOrigFeeOn,costRange,preparedFor,preparedB
         {cm.valueY1>=total?"You create immediate equity: once built, the ADU adds an estimated "+fD(cm.valueY1)+" to your property value — "+fD(cm.valueY1-total)+" more than what you paid.":"The ADU initially appraises "+fD(total-cm.valueY1)+" below its cost — common with high site work or premium finishes."}
         {growth>0?" As rents grow "+growth+"%/yr, that value climbs to an estimated "+fK2(cm.valueEnd)+" by "+(loanAmt>0?"loan payoff":"year "+cm.evalYrs)+".":""}
       </div>
-      <div style={{fontSize:12,color:LT.muted,marginTop:8}}>Value estimates use a gross rent multiplier ({grm}× monthly long-term rent{isSTR?" of "+fD(hasCustom?customRent:sizeAnchor)+(hasCustom?"":", the U.S. average for this size, since none was entered"):""}). Actual appraisals use comparable sales and may differ.{grm<200?" Coastal markets often see higher multipliers (200–300×), so this may be conservative there.":""}</div>
+      <div style={{fontSize:12,color:LT.muted,marginTop:8}}>Value estimates use a gross rent multiplier ({grm}× monthly long-term rent{isSTR?" of "+fD(hasCustom?customRent:sizeAnchor)+(hasCustom?"":", HUD's U.S. average for this size, since none was entered"):""}). Actual appraisals use comparable sales and may differ.{grm<200?" Coastal markets often see higher multipliers (200–300×), so this may be conservative there.":""}</div>
     </div>
 
     {/* CASH POSITION TIMELINE */}
@@ -1493,7 +1496,7 @@ function ConsumerView({cm,origFeeOn,setOrigFeeOn,costRange,preparedFor,preparedB
       </div>
       {showMethod&&<div style={{marginTop:14,padding:"14px 16px",background:LT.card,border:"1px solid "+LT.border,borderRadius:8,fontSize:12,color:LT.body,lineHeight:1.65}}>
         <div style={{fontSize:12,color:LT.text,fontWeight:600,marginBottom:8,}}>Methodology</div>
-        <div style={{marginBottom:8}}><strong style={{color:LT.text}}>Rent estimates</strong> are whatever you enter as the rent you would charge; the reference range shown beside that field uses 2025–2026 mid-range rents for a 1-bedroom ADU, scaled sub-linearly by unit size (a 2-bedroom rents for less than 2× a 1-bedroom). Custom entries use your own input. Short-term rental income is the nightly rate you set × ~30.4 nights, less unbooked nights and hosting costs.</div>
+        <div style={{marginBottom:8}}><strong style={{color:LT.text}}>Rent estimates</strong> are whatever you enter as the rent you would charge; the reference range shown beside that field uses HUD's 2027 Fair Market Rents for a 1-bedroom (40th percentile, so slightly below the midpoint, with utilities included), scaled sub-linearly by unit size (a 2-bedroom rents for less than 2× a 1-bedroom). Custom entries use your own input. Short-term rental income is the nightly rate you set × ~30.4 nights, less unbooked nights and hosting costs.</div>
         <div style={{marginBottom:8}}><strong style={{color:LT.text}}>Construction costs</strong> are built up from line-item components (structure, foundation, site work, permits, fees, design, surveys) at 2026 mid-range defaults, plus a builder/GC margin. Garage conversions, prefab units, and high-cost markets are reflected via slider tick marks. Costs vary substantially by region and site conditions — adjust the sliders to match local builder quotes.</div>
         <div style={{marginBottom:8}}><strong style={{color:LT.text}}>Property value</strong> uses a gross rent multiplier of {grm}× monthly long-term rent — a heuristic widely cited by lenders and builders. Real appraisals use comparable sales as the primary method, and multipliers can vary substantially by market: low-cost regions trend toward 80–120×, while expensive coastal markets often run 200–300×. The default of 110× is conservative for high-rent metros.</div>
         <div style={{marginBottom:8}}><strong style={{color:LT.text}}>Operating expenses</strong> include property tax (with annual escalator), insurance (a rate on the building's replacement cost — structure and foundation, not fees or site work — with annual escalator), vacancy, maintenance reserve, and property management. Escalator defaults reflect recent 2020–2025 trends and vary by jurisdiction.</div>
@@ -1994,8 +1997,8 @@ function App(){
             {!isSTR&&!hasCustom&&<span style={{fontSize:12,color:yl,fontWeight:500}}>Required</span>}
           </div>
           <p style={{margin:"0 0 12px",fontSize:12,color:LT.muted,lineHeight:1.5,maxWidth:640}}>
-            {isSTR?<>Your income comes from the nightly rate, but the ADU's value is based on its long-term rent. Left blank, the model uses the U.S. average for this size, {fD(sizeAnchor)}/mo.</>
-              :<>What you'd list this {sqft} sq ft {utype.toLowerCase()} for. For scale: about {fD(sizeAnchor)}/mo at the U.S. average, {fD(rentLo)}–{fD(rentHi)}/mo across major metros.</>}
+            {isSTR?<>Your income comes from the nightly rate, but the ADU's value is based on its long-term rent. Left blank, the model uses HUD's U.S. average for this size, {fD(sizeAnchor)}/mo.</>
+              :<>What you'd list this {sqft} sq ft {utype.toLowerCase()} for. For scale, HUD's 2027 figures: about {fD(sizeAnchor)}/mo U.S. average, {fD(rentLo)}–{fD(rentHi)}/mo across major metros. A new unit may rent for more.</>}
           </p>
           <div style={{display:"flex",alignItems:"flex-end",gap:16,flexWrap:"wrap"}}>
             <div style={{display:"flex",flexDirection:"column",gap:5}}>

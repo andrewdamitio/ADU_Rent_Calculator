@@ -1104,6 +1104,13 @@ describe("internal rate of return", () => {
 });
 
 describe("review fixes", () => {
+  test("rent references come from HUD's 2027 figures, and stand in for a blank rent on STR projects", async () => {
+    const t = (await load("?customRent=2400")).text(), c = (await load("?customRent=2400&view=consumer")).text();
+    assert.match(t, /about \$1,470\/mo U\.S\. average, \$1,050–\$3,000\/mo across major metros/);
+    assert.match(c, /about \$1,470\/mo on average across the U\.S\. and \$1,050–\$3,000\/mo/);
+    const s = (await load("?rentalMode=str&view=consumer")).text();
+    assert.match(s, /110× monthly long-term rent of \$1,470, HUD's U\.S\. average for this size, since none was entered/);
+  });
   test("rates show exactly as entered", async () => {
     assert.match((await load("?customRent=2400&rate=7")).text(), /Interest rate7\.0%/);
     const p = await load("?customRent=2400&rate=7.25&view=consumer");
