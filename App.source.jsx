@@ -370,9 +370,10 @@ function Ticks({ticks,min,max,value,onPick}){
   </div>);
 }
 // A labelled slider with its value (click to type, or a dollar box) and optional reference points.
-function TS({label,value,onChange,min,max,step,format,ticks,badge,typeMin,typeMax,box}){
+// disabled greys it out and blocks every way of changing it, for a control that has no effect right now.
+function TS({label,value,onChange,min,max,step,format,ticks,badge,typeMin,typeMax,box,disabled}){
   const id=useId(),lo=typeMin??min,hi=typeMax??max;
-  return(<div style={{display:"flex",flexDirection:"column",paddingBottom:4}}>
+  return(<fieldset disabled={disabled} style={{display:"flex",flexDirection:"column",border:0,margin:0,padding:"0 0 4px",minWidth:0,opacity:disabled?0.45:1,pointerEvents:disabled?"none":undefined,transition:"opacity 0.15s"}}>
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",minHeight:30,gap:10}}>
       <span style={{fontSize:13,color:LT.body}}><span id={id}>{label}</span>{badge&&<span style={{marginLeft:7,fontSize:11.5,color:tb,background:LT.infoBg,padding:"1px 7px",borderRadius:5,fontWeight:600}}>{badge}</span>}</span>
       {box?<MoneyInput value={value} onChange={onChange} lo={lo} hi={hi} label={box}/>
@@ -380,7 +381,7 @@ function TS({label,value,onChange,min,max,step,format,ticks,badge,typeMin,typeMa
     </div>
     <Range aria-labelledby={id} aria-valuetext={String(format(value))} min={min} max={max} step={step} value={value} onChange={onChange}/>
     {ticks&&ticks.length>0&&<Ticks ticks={ticks} min={min} max={max} value={value} onPick={onChange}/>}
-  </div>);
+  </fieldset>);
 }
 
 // Chooses HOW a section is estimated. Styled as option cards with a radio dot so it reads as a
@@ -627,7 +628,7 @@ const SRC=[
 {t:"Statewide ADU Owner Survey — Terner Center, UC Berkeley (2024)",u:"https://ternercenter.berkeley.edu/blog/cci-adu-survey/",n:"Median CA ADU rent of $2,000/mo; 71% of ADUs cost <$200K to build; 8% are STR. Used to sanity-check rent and cost defaults."},
 {t:"Reaching California's ADU Potential & Need for ADU Finance — Terner Center",u:"https://ternercenter.berkeley.edu/research-and-policy/reaching-californias-adu-potential-progress-to-date-and-the-need-for-adu-finance/",n:"Permit volume trends (5,911→15,571 from 2018–2019); the financing-gap argument that motivates this tool's loan modeling."},
 {t:"It All Adds Up: Cost of Housing Development Fees — Terner Center",u:"https://ternercenter.berkeley.edu/wp-content/uploads/pdfs/Development_Fees_Report_Final_2.pdf",n:"Per-unit fee variance across CA cities ($12K LA → $75K Fremont). Source for the wide range on the permits and impact-fee slider."},
-{t:"California Construction Cost Index (CCCI) — CA DGS",u:"https://www.dgs.ca.gov/RESD/Resources/Page-Content/Real-Estate-Services-Division-Resources-List-Folder/DGS-California-Construction-Cost-Index-CCCI",n:"Official CA construction cost tracking. Source for the 44% inflation figure (Jan 2021–Dec 2025) used to validate cost defaults."},
+{t:"California Construction Cost Index (CCCI) — CA DGS",u:"https://www.dgs.ca.gov/RESD/Resources/Page-Content/Real-Estate-Services-Division-Resources-List-Folder/DGS-California-Construction-Cost-Index-CCCI",n:"Official CA construction cost tracking: up 57% from January 2021 to December 2026, including 8% during 2026. Used to check the structure cost defaults."},
 {t:"IRS Pub. 925 — Passive Activity & At-Risk Rules",u:"https://www.irs.gov/publications/p925",n:"Authoritative rules for the $25K passive loss allowance, MAGI phase-out (>$100K), and suspended-loss carryforward. Informs the tax explainer."},
 {t:"IRS Pub. 946 — How to Depreciate Property",u:"https://www.irs.gov/publications/p946",n:"27.5-year straight-line depreciation rule used directly in the after-tax cash flow simulation."},
 {t:"Form 8582 Instructions — IRS",u:"https://www.irs.gov/instructions/i8582",n:"Technical reference for the passive activity loss limit calculation that the income tax slider approximates."},
@@ -655,15 +656,20 @@ const SRC=[
 {t:"Cost to Build ADU San Jose 2026 — Imkat Homes",u:"https://imkatconstruction.com/cost-to-build-an-adu-in-san-jose-2026-pricing-guide/",n:"Bay Area pricing extremes for the $400/sqft tick mark."},
 ]},
 {cat:"Permits, Impact Fees & Soft Costs",links:[
+{t:"ADU Fee Estimate, form CDD-0419 — City of Sacramento",u:"https://www.cityofsacramento.gov/content/dam/portal/cdd/Building/Forms/CDD-0419_Accessory-Dwelling-Unit-Fee-Estimate.pdf",n:"The city's July 2026 estimate: $5,272 at 749 sq ft, $10,624 at 750, $14,843 at 1,200 — the Sacramento tick on the permits slider."},
+{t:"Get a Building Permit for an ADU — City of San Francisco",u:"https://www.sf.gov/get-a-building-permit-for-an-accessory-dwelling-unit-adu",n:"City fees of 6–9% of construction cost — supports the SF tick on the permits slider."},
 {t:"ADU Permit Costs San Diego 2026 — Better Place",u:"https://betterplacedesignbuild.com/blog/adu-permit-cost-in-san-diego/",n:"SD permit fee defaults ($3K–$8K) and inspection cost line items."},
 {t:"ADU Permit Fees & Waivers (SB 13) — SnapADU",u:"https://snapadu.com/blog/adu-permit-fees-waivers/",n:"SB 13 fee waiver thresholds (under 750 sqft) — informs the 'waived/incl.' tick on hookup fees."},
 {t:"ADU Impact Fees in California — How To ADU",u:"https://www.how-to-adu.com/adu-articles-blog/accessory-dwelling-unit-impact-fees",n:"Impact-fee variance by jurisdiction; informs the $0–$20K permits range."},
 {t:"San Diego ADU Fee Waiver — Better Place",u:"https://betterplacedesignbuild.com/blog/san-diego-adu-fee-waiver/",n:"Specific waiver mechanics for SD baseline."},
 ]},
 {cat:"Water, Sewer & Electrical",links:[
-{t:"2026 System Development Charges — Denver Water",u:"https://www.denverwater.org/contractors/construction-information/system-development-charges/2026",n:"Official ADU water charge inside Denver ($2,055 Jan–Jun 2026, $2,170 from July 1, 2026) — the Denver tick on the water & sewer slider."},
+{t:"System Development Charges — Denver Water",u:"https://www.denverwater.org/contractors/construction-information/system-development-charges",n:"Official ADU water charge inside Denver ($2,170 from July 1, 2026; $2,260 from January 1, 2027) — the Denver tick on the water & sewer slider."},
+{t:"Capacity Charges on ADU Permit Applications — San Francisco PUC",u:"https://www.sfpuc.gov/sites/default/files/accounts-and-services/Guidelines-Assess-Capacity-Charges-ADUPermitApps.pdf",n:"No water or wastewater capacity charge when a single-family home adds an ADU — the SF tick on the water & sewer slider."},
+{t:"Schedule of Charges for Water Facilities 2026–27 — LADWP",u:"https://www.ladwp.com/sites/default/files/2026-06/2026-2027%20Schedule%20for%20Water%20Facility%20Charges.pdf",n:"$7,407 for a new 1-inch domestic water service with meter — the LA tick on the water & sewer slider."},
+{t:"Schedule for Water and Sewer Fees — City of San Diego",u:"https://www.sandiego.gov/sites/default/files/watersewerfees1406_0.pdf",n:"Capacity charges per equivalent dwelling unit: $3,047 water and $5,154 sewer — the San Diego tick on the water & sewer slider."},
 {t:"Rates and Fees (Impact Fees) — Austin Water",u:"https://www.austintexas.gov/water/rates-and-fees",n:"Official water and wastewater impact fees per service unit by plat date — the Austin ticks on the water & sewer slider."},
-{t:"ADU System Development Charge Waiver — City of Portland",u:"https://www.portland.gov/ppd/residential-permitting/adu-sdc-waiver",n:"Portland's waiver of system development charges for qualifying ADUs — the Portland tick on the water & sewer slider."},
+{t:"ADU System Development Charge Waiver — City of Portland",u:"https://www.portland.gov/ppd/residential-permitting/adu-sdc-waiver",n:"Portland's waiver of system development charges, with a 10-year agreement not to run short-term rentals — the Portland tick on the water & sewer slider."},
 {t:"ADU Water, Sewer & Gas Connections — SnapADU",u:"https://snapadu.com/blog/guide-water-sewer-gas-connections-upgrades-for-adu/",n:"Hookup fee ranges by city; calibrates the $0–$30K water/sewer slider."},
 {t:"ADU Plumbing Cost Guide — Better Place",u:"https://betterplacedesignbuild.com/blog/adu-plumbing-cost/",n:"Plumbing trench/run lengths used for the +sewer-pump high-end tick."},
 {t:"Sewer Line Installation Cost 2026 — Angi",u:"https://www.angi.com/articles/how-much-does-installing-sewer-line-cost.htm",n:"National sewer-lateral cost benchmarks for non-CA metros."},
@@ -911,21 +917,25 @@ function PrintReport({rep}){
 // Typical all-in build cost per sq ft (structure, site work, fees, contingency and builder margin;
 // before any loan fee) by project type — rough 2025–2026 ranges, mostly from California builder
 // pricing in the sources. Used only as a sanity check, never in the math.
-// Tick marks for the water & sewer fee slider, by city. California is the original set; the other
-// cities are included only where the utility publishes the fee itself (sources in SRC).
+// Tick marks for the water & sewer fee slider, by city. Cities are
+// included only where the utility publishes the fee itself (sources in SRC).
 //  - Austin Water impact fees per service unit (water + wastewater), by plat date: about $800–1,100
 //    for central lots platted before 2007, $7,200 for 2018–2023 plats, $7,700 after Oct 1, 2023.
-//  - Denver Water's ADU system development charge (water only): $2,170 from July 1, 2026.
-//  - Portland waives system development charges for qualifying ADUs.
+//  - Denver Water's ADU system development charge (water only): $2,260 from January 1, 2027.
+//  - Portland waives system development charges for ADUs whose owners agree not to run short-term rentals.
+//  - San Francisco: SFPUC's ADU guidelines — no capacity charges on a single-family home adding an ADU.
+//  - Los Angeles: LADWP 2026–27 schedule, individual 1" domestic service with meter, $7,407.
+//  - San Diego: $3,047 water + $5,154 sewer capacity charge per equivalent dwelling unit.
+// All checked December 2026. "+lateral" is a rough allowance, not a published fee.
 const HOOKUP_TICKS={
-  ca:{label:"California",ticks:[{value:0,label:"Waived / incl.",color:gn},{value:4000,label:"San Diego",color:tk},{value:12000,label:"LA",color:tk},{value:20000,label:"SF",color:yl},{value:30000,label:"+lateral",color:rd}],
-    note:"California examples. ADUs under 750 sq ft are exempt from impact fees under state law; connection and capacity charges vary by utility."},
+  ca:{label:"California",ticks:[{value:0,label:"SF / waived",color:gn},{value:7400,label:"LA",color:tk},{value:8200,label:"San Diego",color:tk},{value:30000,label:"+lateral",color:rd}],
+    note:"California examples, checked December 2026.\n\nSan Francisco: no capacity charge for adding an ADU to a single-family home.\n\nLos Angeles: $7,407 for a new 1-inch water service and meter (2026–27). Only if the ADU gets its own; the city's sewer charge is extra.\n\nSan Diego: $8,201 per home-equivalent, water ($3,047) plus sewer ($5,154). The city decides what share an ADU counts as.\n\nState law bars these charges for most ADUs made from existing space, and exempts ADUs under 750 sq ft from impact fees, which are separate."},
   austin:{label:"Austin",ticks:[{value:1000,label:"Central lot (pre-2007)",color:gn},{value:7700,label:"Lot platted after 2023",color:yl}],
-    note:"Austin Water impact fees per service unit, water + wastewater, by when the lot was platted: about $800–$1,100 for central lots platted before 2007, $7,200 for 2018–2023, $7,700 after October 2023. Meter and inspection fees are extra, and Austin Water sets how many service units an ADU is assessed — confirm with them."},
-  denver:{label:"Denver",ticks:[{value:2170,label:"ADU water charge",color:tb}],
-    note:"Denver Water's system development charge for an ADU inside Denver: $2,170 from July 1, 2026 ($2,055 before). It covers water only; sewer connection charges are separate."},
+    note:"Austin Water impact fees per service unit, water + wastewater, by when the lot was platted: about $800–$1,100 for central lots platted before 2007, $7,200 for 2018–2023, $7,700 after October 2023 (2026–27 schedule). Meter and inspection fees are extra, and Austin Water sets how many service units an ADU is assessed — confirm with them."},
+  denver:{label:"Denver",ticks:[{value:2260,label:"ADU water charge",color:tb}],
+    note:"Denver Water's system development charge for an ADU inside Denver: $2,260 from January 1, 2027 ($2,170 until then). It covers water only; sewer connection charges are separate."},
   portland:{label:"Portland",ticks:[{value:0,label:"SDCs waived",color:gn}],
-    note:"Portland waives system development charges for qualifying ADUs. Conditions apply — confirm eligibility with Portland Permitting & Development."},
+    note:"Portland waives system development charges for an ADU if the owner signs a 10-year agreement that neither the ADU nor the house will be a short-term rental. An ADU planned for nightly rental doesn't qualify and pays the full charges."},
 };
 const PSF_RANGE={detached:[350,600],prefab:[300,550],garage:[150,300],attached:[300,550],jadu:[100,250]};
 // "Where the money goes": each cost step as a bar starting where the previous one ended, then the
@@ -1024,8 +1034,9 @@ function FinCompare({state,set,cols}){
   </div>);
 }
 
-// Internal rate of return, shown in the Full model's results and on the Summary. Both read the same
-// sale year and selling costs as "What if you sold?", so the two can't disagree.
+// Internal rate of return, shown in the Full model's results and on the Summary. With a sale scenario
+// on, it reads the same sale year and selling costs as "What if you sold?", so the two can't disagree.
+// Without one there's no year to choose (setYear is null): it's measured at loan payoff.
 function IrrTable({irr,isCash,print}){
   const T=print?{font:9.5,text:RP.ink,muted:RP.muted,rule:RP.faint,on:RP.band,pad:"4px 4px"}:{font:13,text:LT.text,muted:LT.muted,rule:LT.border,on:LT.infoBg,pad:"7px 6px"};
   const td={padding:T.pad,fontSize:T.font,textAlign:"right",whiteSpace:"nowrap",fontVariantNumeric:"tabular-nums",borderBottom:"1px solid "+T.rule};
@@ -1036,7 +1047,7 @@ function IrrTable({irr,isCash,print}){
     <tbody>{line(isCash?"Your cash":"Your cash, with the loan","you")}{!isCash&&line("No loan (all cash)","proj")}</tbody>
   </table></div>);
 }
-const irrHelp="The internal rate of return (IRR) is the yearly rate your own money earns, counting when each dollar goes in and comes out: the down payment, interest during the build, every month you cover a shortfall, every month the ADU pays you, and the sale at the end.\n\nIt's the figure to set against other uses of the same money, like paying down a mortgage or an index fund.\n\nAn IRR needs an end point, so it assumes the ADU's share of the home is sold in the year you pick.";
+const irrHelp="The internal rate of return (IRR) is the yearly rate your own money earns, counting when each dollar goes in and comes out: the down payment, interest during the build, every month you cover a shortfall, every month the ADU pays you, and the sale at the end.\n\nIt's the figure to set against other uses of the same money, like paying down a mortgage or an index fund.\n\nAn IRR needs an end point, so it assumes the ADU's share of the home is sold at that point: the year picked under \"Include a sale scenario\", or the end of the loan if that's off (the end of the analysis period for an all-cash build).";
 function IrrCard({irr,setYear,isCash,rate,sellCost,taxed,wide}){
   const id=useId(),{you,proj}=irr.rows.find(r=>r.y===irr.years),p=irr.sale.proceeds;
   const big=(label,x,main)=>(<div>
@@ -1047,9 +1058,9 @@ function IrrCard({irr,setYear,isCash,rate,sellCost,taxed,wide}){
   return(<div style={{...card,padding:wide?"22px 26px":"18px 22px",marginBottom:wide?20:12}}>
     <h3 style={{margin:"0 0 10px",fontFamily:HF,fontSize:wide?18:16,fontWeight:600,color:LT.text}}>Return on your money (IRR)<IT text={irrHelp}/></h3>
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:10,fontSize:13,color:LT.body}}>
-      <span id={id}>If you sold after</span><strong style={{color:LT.text}}>{irr.years} year{irr.years===1?"":"s"} of renting</strong>
+      <span id={id}>If you sold after</span><strong style={{color:LT.text,textAlign:"right"}}>{irr.years} year{irr.years===1?"":"s"} of renting{setYear||isCash?"":", at loan payoff"}</strong>
     </div>
-    <Range aria-labelledby={id} aria-valuetext={irr.years+" years of renting"} min={1} max={30} step={1} value={irr.years} onChange={setYear}/>
+    {setYear&&<Range aria-labelledby={id} aria-valuetext={irr.years+" years of renting"} min={1} max={30} step={1} value={irr.years} onChange={setYear}/>}
     <div style={{display:"flex",alignItems:"flex-end",gap:"12px 32px",flexWrap:"wrap",margin:"12px 0 10px"}}>
       {big("Your own cash earns",you,true)}
       {!isCash&&big("Same ADU with no loan",proj,false)}
@@ -1290,7 +1301,7 @@ function ConsumerView({cm,origFeeOn,setOrigFeeOn,costRange,preparedFor,preparedB
     </div>
 
     {/* IRR */}
-    {cm.irr&&<IrrCard wide irr={cm.irr} setYear={setSaleYear} isCash={loanAmt<=0} rate={rate} sellCost={cm.sale.costPct} taxed={incomeTax>0}/>}
+    {cm.irr&&<IrrCard wide irr={cm.irr} setYear={saleOn?setSaleYear:null} isCash={loanAmt<=0} rate={rate} sellCost={cm.sale.costPct} taxed={incomeTax>0}/>}
 
     {/* FINANCING OPTIONS COMPARED (when turned on in the Full model) */}
     {cmpCols&&<div style={{...ltCard,padding:"22px 26px",marginBottom:20}}>
@@ -1636,12 +1647,13 @@ function App(){
       return{...irrOf(flows),put,got};
     };
     const sale=saleAt(base,saleYear);
+    const irrYear=saleOn?saleYear:loanAmt>0?term:horizon;
     // "Your money" is the rate on the owner's own cash; "project" is the same ADU bought with no loan,
     // which shows whether the loan is helping or hurting.
     const irr=irrOn?(()=>{
       const cashM=loanAmt>0?mk({downPct:100}):base;
-      const ys=[...new Set([5,10,15,20,30,saleYear])].sort((a,b)=>a-b);
-      return{years:saleYear,sale,rows:ys.map(y=>({y,you:irrFor(base,y),proj:irrFor(cashM,y)}))};
+      const ys=[...new Set([5,10,15,20,30,irrYear])].sort((a,b)=>a-b);
+      return{years:irrYear,sale:saleAt(base,irrYear),rows:ys.map(y=>({y,you:irrFor(base,y),proj:irrFor(cashM,y)}))};
     })():null;
     const evalAt=buildMonths+(loanAmt>0?term:horizon)*12;
     const stress=[
@@ -1656,12 +1668,12 @@ function App(){
     // Each construction-interest option, so the choice can show what it means in dollars.
     const conAlt=loanAmt>0&&buildMonths>0?Object.fromEntries(["paid","cap","none"].map(m=>[m,m===conIntMode?base:mk({conMode:m})])):null;
     // Financing comparison: the current setup plus each enabled alternative, at fixed horizons.
-    const summarize=(r,c)=>({...c,irr:irrOn?irrFor(r,saleYear):null,irrYr:saleYear,pmt:r.pmt,y1:r.year(1).net,cfPlus:r.cfPlus,po:r.po,interest:r.months.reduce((t,m)=>t+m.interest,0)+r.conInterest,net15:r.at(180).tot,net30:r.at(360).tot});
+    const summarize=(r,c)=>({...c,irr:irrOn?irrFor(r,irrYear):null,irrYr:irrYear,pmt:r.pmt,y1:r.year(1).net,cfPlus:r.cfPlus,po:r.po,interest:r.months.reduce((t,m)=>t+m.interest,0)+r.conInterest,net15:r.at(180).tot,net30:r.at(360).tot});
     const cmp=state.cmpOn?[summarize(base,{key:"cur",name:"Your setup",rate,term,down:cashDown,fee:feePctNow}),
       ...CMP_ALTS.filter(a=>state["cmp"+a+"On"]).map(a=>{const c={key:a,name:state["cmp"+a+"Name"]||"Option "+a,rate:state["cmp"+a+"Rate"],term:state["cmp"+a+"Term"],down:state["cmp"+a+"Down"],fee:state["cmp"+a+"Fee"]};
         return summarize(mk({rateAbs:c.rate,termYr:c.term,downPct:c.down,feePct:c.fee}),c)})]:null;
     return{base,stress,conAlt,cmp,sale,irr};
-  },[state,lossCarry,loanAmt,horizon,assetCost,origFeeOn,origFee,cashDown,rate,term,buildMonths,conIntMode,conPremium,softUp,grossY1,vacPct,opPct,taxRate,insurance,insBase,effG,taxGrowth,insGrowth,incomeTax,furnBasis,ltrRent,grm,growth,irrOn,saleYear,sellCost,isSTR,feePctNow]);
+  },[state,lossCarry,loanAmt,horizon,assetCost,origFeeOn,origFee,cashDown,rate,term,buildMonths,conIntMode,conPremium,softUp,grossY1,vacPct,opPct,taxRate,insurance,insBase,effG,taxGrowth,insGrowth,incomeTax,furnBasis,ltrRent,grm,growth,irrOn,saleOn,saleYear,sellCost,isSTR,feePctNow]);
   const M0=mdl.base;
   // The permanent-loan payment, including any construction interest added to the loan.
   const loanPmt=M0.pmt;
@@ -1852,7 +1864,7 @@ function App(){
 
           <SL>Fees & soft costs</SL>
           <div style={{display:"flex",flexDirection:"column",gap:6}}>
-            <TS label={<>Permits, plan check & inspections<IT text={"Includes plan review and all construction inspections (foundation, framing, rough MEP, insulation, final/CO).\n\nRe-inspection fees if something fails are typically $100–$500 and come out of the builder's margin."}/></>} value={permits} onChange={set("permits")} box="Permits, plan check & inspections" typeMin={LIM.permits[0]} typeMax={LIM.permits[1]} min={0} max={30000} step={500} format={fD} ticks={[{value:3000,label:"Small / waived",color:gn},{value:7000,label:"Sacramento",color:tk},{value:12000,label:"LA",color:tk},{value:20000,label:"SF",color:rd}]}/>
+            <TS label={<>Permits, plan check & inspections<IT text={"Includes plan review and all construction inspections (foundation, framing, rough MEP, insulation, final/CO).\n\nRe-inspection fees if something fails are typically $100–$500 and come out of the builder's margin.\n\nCrossing 750 sq ft can add impact fees. Sacramento's July 2026 estimate is about $5,300 at 749 sq ft, $10,600 at 750 and $14,800 at 1,200, before school and regional sewer fees. San Francisco puts city fees at 6–9% of construction cost."}/></>} value={permits} onChange={set("permits")} box="Permits, plan check & inspections" typeMin={LIM.permits[0]} typeMax={LIM.permits[1]} min={0} max={30000} step={500} format={fD} ticks={[{value:3000,label:"Small / waived",color:gn},{value:5300,label:"Sacramento",color:tk},{value:12000,label:"LA",color:tk},{value:20000,label:"SF",color:rd}]}/>
             <TS label={<>Water & sewer fees<IT text={HOOKUP_TICKS[hookupCity].note}/></>} value={hookup} onChange={set("hookup")} box="Water & sewer fees" typeMin={LIM.hookup[0]} typeMax={LIM.hookup[1]} min={0} max={60000} step={500} format={fD} ticks={HOOKUP_TICKS[hookupCity].ticks}/>
             <div style={{display:"flex",alignItems:"center",gap:8,fontSize:12,color:LT.muted,marginTop:-2}}>
               <label htmlFor="hookupCity">Tick marks for</label>
@@ -1962,13 +1974,14 @@ function App(){
         <Section title="Value & selling" id="sec-value" n={5} open={openSec.value} onToggle={()=>toggleSec("value")} summary={<><span style={{fontSize:openSec.value?18:15,fontFamily:NF,fontWeight:700,color:tb}}>{fD(ltrRent*grm)}</span><span style={{fontSize:13,color:LT.muted}}> when complete · {grm}× rent{saleOn?" · sale after "+saleYear+" yr":""}</span></>}>
           <div style={{display:"flex",flexDirection:"column",gap:6}}>
             <TS label={<>Value multiplier<IT text={"Estimates what the ADU adds to your property's value: this multiple × the monthly long-term rent (a gross rent multiplier, or GRM).\n\nAppraisers rely mainly on comparable sales and use the GRM as a cross-check. Low-cost markets run about 80–120×; expensive coastal markets 200–300×.\n\nValue drives Equity, Return and the net-equity chart, so set this for your market."}/></>} value={grm} onChange={set("grm")} typeMin={LIM.grm[0]} typeMax={LIM.grm[1]} min={50} max={400} step={5} format={v=>v+"× rent"} ticks={[{value:80,label:"Low-cost",color:tk},{value:110,label:"Typical",color:tb},{value:200,label:"Coastal",color:tk},{value:300,label:"Prime coastal",color:yl}]}/>
+            <Tog on={irrOn} onToggle={()=>set("irrOn")(!irrOn)} label="Show the internal rate of return (IRR)" sub={irrOn?"The yearly rate the owner's cash earns, counting the ADU's value at the end":"Off — no IRR in the results, the Summary or the report"}/>
+            <TS label={<>Selling costs<IT text={"Agent commission plus closing costs, as a share of what the ADU adds to the sale price. Typical: 5–6% with traditional agents, less with a discount brokerage or a for-sale-by-owner sale."}/></>} value={sellCost} onChange={set("sellCost")} typeMin={LIM.sellCost[0]} typeMax={LIM.sellCost[1]} min={0} max={10} step={0.5} format={v=>v+"% of sale"} ticks={[{value:1,label:"By owner",color:gn},{value:3.5,label:"Discount agent",color:tk},{value:6,label:"Typical",color:tb},{value:8,label:"+ concessions",color:yl}]} disabled={!irrOn&&!saleOn}/>
             <Tog on={saleOn} onToggle={()=>set("saleOn")(!saleOn)} label="Include a sale scenario" sub={saleOn?"Shows what you'd walk away with if you sold — in the Summary and the printed report":"Off — for owners who plan to keep the ADU"}/>
-            <Tog on={irrOn} onToggle={()=>set("irrOn")(!irrOn)} label="Show the internal rate of return (IRR)" sub={irrOn?"The yearly rate the owner's cash earns if the ADU is sold in the year below":"Off — no IRR in the results, the Summary or the report"}/>
-            {(saleOn||irrOn)&&<div style={{...nested,display:"flex",flexDirection:"column",gap:6}}>
-              <TS label={<>Selling costs<IT text={"Agent commission plus closing costs, as a share of what the ADU adds to the sale price. Typical: 5–6% with traditional agents, less with a discount brokerage or a for-sale-by-owner sale."}/></>} value={sellCost} onChange={set("sellCost")} typeMin={LIM.sellCost[0]} typeMax={LIM.sellCost[1]} min={0} max={10} step={0.5} format={v=>v+"% of sale"} ticks={[{value:1,label:"By owner",color:gn},{value:3.5,label:"Discount agent",color:tk},{value:6,label:"Typical",color:tb},{value:8,label:"+ concessions",color:yl}]}/>
-              <TS label={<>Sell after<IT text={"Years of renting before a hypothetical sale, used for the IRR and for the 'What if you sold?' card."}/></>} value={saleYear} onChange={set("saleYear")} typeMin={LIM.saleYear[0]} typeMax={LIM.saleYear[1]} min={1} max={30} step={1} format={v=>v+" years of renting"} ticks={[{value:5,label:"5 yr",color:tk},{value:10,label:"10 yr",color:tb},{value:20,label:"20 yr",color:tk},{value:30,label:"30 yr",color:tk}]}/>
-              <div style={{fontSize:12,color:tb,lineHeight:1.45}}>If sold then: about {fD(cm.sale.proceeds)} from the sale and {(cm.sale.net>=0?"+":"")+fD(cm.sale.net)} overall after everything put in and taken out.</div>
-            </div>}
+            <div style={{...nested,marginTop:0,borderLeftColor:saleOn?"rgba(31,78,121,0.35)":LT.border}}>
+              <TS label={<>Sell after<IT text={"Years of renting before a hypothetical sale. Sets the 'What if you sold?' card and the year the IRR is measured at.\n\nOnly used while the sale scenario is on."}/></>} value={saleYear} onChange={set("saleYear")} typeMin={LIM.saleYear[0]} typeMax={LIM.saleYear[1]} min={1} max={30} step={1} format={v=>v+" years of renting"} ticks={[{value:5,label:"5 yr",color:tk},{value:10,label:"10 yr",color:tb},{value:20,label:"20 yr",color:tk},{value:30,label:"30 yr",color:tk}]} disabled={!saleOn}/>
+              <div style={{fontSize:12,color:saleOn?tb:LT.muted,lineHeight:1.45}}>{saleOn?<>If sold then: about {fD(cm.sale.proceeds)} from the sale and {(cm.sale.net>=0?"+":"")+fD(cm.sale.net)} overall after everything put in and taken out.</>
+                :<>Turn on the sale scenario to choose a year.{irrOn?" Until then the IRR is measured after "+evalYrs+" years of renting"+(isCash?".":", when the loan is paid off."):""}</>}</div>
+            </div>
           </div>
         </Section>
         </div>
@@ -2042,7 +2055,7 @@ function App(){
           ))}
         </div>
         {r.cfAtTerm&&<div style={{fontSize:12,color:yl,marginBottom:12,lineHeight:1.5}}>* Cash flow only turns positive once the {term}-year loan is paid off — rent growth alone never overtakes the payment.</div>}
-        {cm.irr&&<IrrCard irr={cm.irr} setYear={set("saleYear")} isCash={isCash} rate={rate} sellCost={sellCost} taxed={incomeTax>0}/>}
+        {cm.irr&&<IrrCard irr={cm.irr} setYear={saleOn?set("saleYear"):null} isCash={isCash} rate={rate} sellCost={sellCost} taxed={incomeTax>0}/>}
         </>);})():(<div style={{...card,padding:"32px 24px",textAlign:"center"}}><p style={{color:LT.muted,fontSize:13.5,margin:0,lineHeight:1.6}}>Enter the monthly rent you'd charge above to see the results for this site. Break-even for the project as configured is <strong style={{color:LT.text}}>{fD(Math.round(beRent))}/mo</strong>.</p></div>)}
         </div>
         </div>

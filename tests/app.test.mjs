@@ -356,8 +356,19 @@ describe("build period on the net-equity chart", () => {
 
 describe("water & sewer ticks by city", () => {
   const row = t => t.match(/Water & sewer fees\?.*?Tick marks for/)[0];
+  const help = async qs => {
+    const p = await load("?customRent=2600" + qs);
+    [...p.doc.querySelectorAll("fieldset")].find(f => /^Water & sewer fees/.test(f.textContent)).querySelector("[role=button]").click();
+    await wait(60);
+    return p.text();
+  };
+  test("the help text quotes the published figures and their conditions", async () => {
+    assert.match(await help(""), /no capacity charge for adding an ADU to a single-family home.*\$7,407 for a new 1-inch water service.*\$8,201 per home-equivalent, water \(\$3,047\) plus sewer \(\$5,154\)/s);
+    assert.match(await help("&hookupCity=denver"), /\$2,260 from January 1, 2027/);
+    assert.match(await help("&hookupCity=portland"), /10-year agreement that neither the ADU nor the house will be a short-term rental/);
+  });
   test("California by default; each city swaps in its official figures", async () => {
-    assert.match(row((await load("?customRent=2600")).text()), /San Diego.*LA.*SF/);
+    assert.match(row((await load("?customRent=2600")).text()), /SF \/ waived.*LA.*San Diego/);
     const austin = row((await load("?customRent=2600&hookupCity=austin")).text());
     assert.match(austin, /Central lot \(pre-2007\).*Lot platted after 2023/);
     assert.doesNotMatch(austin, /San Diego/);
@@ -371,7 +382,7 @@ describe("water & sewer ticks by city", () => {
     assert.equal(p.saved().hookupCity, "denver");
     assert.match(row((await load("?customRent=2600&hookupCity=atlantis")).text()), /San Diego/);
     await p.click("Sources & data provenance");
-    assert.match(p.text(), /2026 System Development Charges — Denver Water.*Rates and Fees \(Impact Fees\) — Austin Water.*ADU System Development Charge Waiver — City of Portland/);
+    assert.match(p.text(), /System Development Charges — Denver Water.*Capacity Charges on ADU Permit Applications — San Francisco PUC.*LADWP.*City of San Diego.*Rates and Fees \(Impact Fees\) — Austin Water.*ADU System Development Charge Waiver — City of Portland/);
   });
 });
 
@@ -620,23 +631,31 @@ describe("what if you sold", () => {
   test("recapture only with income tax; selling costs and sale year are set in Value & selling", async () => {
     assert.doesNotMatch((await load("?customRent=2600&saleOn=1&saleYear=8&view=consumer")).text(), /Depreciation recapture tax/);
     const f = (await load("?customRent=2600&saleOn=1&sellCost=4")).text();
-    assert.match(f, /Value & selling.*Selling costs.*4% of sale.*Sell after.*10 years of renting.*If sold then: about \$[\d,]+ from the sale/);
+    assert.match(f, /Value & selling.*internal rate of return.*Selling costs.*4% of sale.*Include a sale scenario.*Sell after.*10 years of renting.*If sold then: about \$[\d,]+ from the sale/);
   });
   test("is off by default and can be switched on", async () => {
     const p = await load("?customRent=2600");
     assert.match(p.text(), /Include a sale scenarioOff/);
     assert.doesNotMatch(p.report().textContent, /If sold after/);
+    const slider = () => [...p.doc.querySelectorAll("fieldset")].find(f => /^Sell after/.test(f.textContent));
+    assert.equal(slider().disabled, true, "greyed out until a sale is being modelled");
+    assert.match(slider().style.opacity + slider().style.pointerEvents, /^0\.\d+none$/);
+    assert.match(p.text(), /Turn on the sale scenario to choose a year\. Until then the IRR is measured after 10 years of renting, when the loan is paid off\./);
+    assert.doesNotMatch(p.text(), /If sold then/);
     await p.click("Include a sale scenario");
-    assert.match(p.text(), /Sell after/);
+    assert.equal(slider().disabled, false);
+    assert.equal(slider().style.opacity, "1");
+    assert.match(p.text(), /Sell after.*If sold then: about/);
     assert.doesNotMatch((await load("?customRent=2600&view=consumer")).text(), /What if you sold\?/);
   });
-  test("can be turned off: no card, no selling settings, no report note", async () => {
+  test("can be turned off: no card, selling settings greyed out, no report note", async () => {
     const c = await load("?customRent=2600&saleOn=0&view=consumer");
     assert.doesNotMatch(c.text(), /What if you sold\?/);
     assert.doesNotMatch(c.report().textContent, /If sold after/);
-    const f = (await load("?customRent=2600&saleOn=0&irrOn=0")).text();
+    const fp = await load("?customRent=2600&saleOn=0&irrOn=0"), f = fp.text();
     assert.match(f, /Include a sale scenarioOff — for owners who plan to keep the ADU/);
-    assert.doesNotMatch(f, /Selling costs|Sell after/);
+    const off = fp.doc.querySelectorAll("fieldset:disabled, fieldset[disabled]");
+    assert.deepEqual([...off].map(x => x.textContent.slice(0, 10)), ["Selling co", "Sell after"]);
     assert.match(f, /Value multiplier/, "the ADU's value still counts");
   });
   test("a homeowner can hide the card from the Summary", async () => {
@@ -840,7 +859,7 @@ describe("dollar amounts mode", () => {
 describe("typed values", () => {
   const editor = (p, label) => {
     const lab = [...p.doc.querySelectorAll(".screen-only span[id]")].find(s => s.textContent.startsWith(label));
-    return lab.closest("div[style*='column']").querySelector("button[title^='Click to type']");
+    return lab.closest("fieldset").querySelector("button[title^='Click to type']");
   };
   const typeInto = async (p, label, text, key = "Enter") => {
     editor(p, label).click(); await wait(40);
@@ -1025,7 +1044,7 @@ describe("internal rate of return", () => {
   const num = s => parseFloat(s.replace("−", "-"));
   test("matches a hand-worked all-cash case", async () => {
     // No build, no growth, no tax, no selling costs: one payment in, level income, one sale.
-    const p = await load("?customRent=2000&cashDown=100&buildMonths=0&growth=0&taxGrowth=0&insGrowth=0&sellCost=0&saleYear=10&maint=10&vacancy=10&taxRate=1&insurance=0.5");
+    const p = await load("?customRent=2000&cashDown=100&buildMonths=0&growth=0&taxGrowth=0&insGrowth=0&sellCost=0&saleOn=1&saleYear=10&maint=10&vacancy=10&taxRate=1&insurance=0.5");
     const cost = money(p.text().match(/Total est\.(\$[\d,]+)/)[1]);
     const insBase = Math.round((600 * 300 + 10000) * 1.2);
     const income = 2000 * 0.9 * 0.9 - cost * 0.01 / 12 - insBase * 0.005 / 12, value = 2000 * 110;
@@ -1051,21 +1070,31 @@ describe("internal rate of return", () => {
   test("says so when there's no rate to report, instead of a made-up one", async () => {
     const none = (await load("?customRent=9000&conIntMode=none&view=consumer")).text();
     assert.match(none, /Your own cash earnsNo cash in.*You'd never put in a dollar of your own/);
-    const loss = (await load("?customRent=600&saleYear=1&view=consumer")).text();
+    const loss = (await load("?customRent=600&saleOn=1&saleYear=1&view=consumer")).text();
     assert.match(loss, /Your own cash earnsTotal loss/);
     assert.doesNotMatch(none + loss, /NaN|Infinity|undefined|null/);
   });
   test("the year slider drives the card, and the figure is highlighted in the table", async () => {
-    const p = await load("?customRent=2600&cashDown=20&saleYear=12");
+    const p = await load("?customRent=2600&cashDown=20&saleOn=1&saleYear=12");
     const big = p.text().match(/Your own cash earns([\d.]+%)\/yr/)[1], t = table(p);
     assert.deepEqual(t.years, ["5 yr", "10 yr", "12 yr", "15 yr", "20 yr", "30 yr"]);
     assert.equal(t.you[2], big);
   });
+  test("with no sale scenario it's measured at loan payoff, and a leftover sale year has no effect", async () => {
+    const p = await load("?customRent=2600&cashDown=20&term=8&saleYear=12"), c = await load("?customRent=2600&cashDown=20&term=8&view=consumer");
+    assert.deepEqual(table(p).years, ["5 yr", "8 yr", "10 yr", "15 yr", "20 yr", "30 yr"]);
+    assert.match(c.text(), /If you sold after8 years of renting, at loan payoff/);
+    assert.equal(c.text().match(/Your own cash earns([\d.]+%)\/yr/)[1], table(p).you[1]);
+    const cash = (await load("?customRent=2600&cashDown=100&horizon=15&view=consumer")).text();
+    assert.match(cash, /If you sold after15 years of rentingYour own cash earns/, "all cash: the end of the analysis period");
+    const on = await load("?customRent=2600&cashDown=20&term=8&saleOn=1&saleYear=8&view=consumer");
+    assert.equal(on.text().match(/Your own cash earns([\d.]+%)\/yr/)[1], table(p).you[1], "same figure as choosing that year");
+  });
   test("ranks financing options, and can be switched off everywhere", async () => {
-    assert.match((await load("?customRent=2600&cmpOn=1&saleYear=12")).text(), /IRR if sold after 12 years/);
+    assert.match((await load("?customRent=2600&cmpOn=1&saleOn=1&saleYear=12")).text(), /IRR if sold after 12 years/);
     const p = await load("?customRent=2600&cmpOn=1");
     await p.click("Show the internal rate of return (IRR)");
-    assert.doesNotMatch(p.text(), /Return on your money|IRR if sold|Sell after/);
+    assert.doesNotMatch(p.text(), /Return on your money|IRR if sold|the IRR is measured/);
     assert.equal(table(p), null);
     assert.equal(p.saved().irrOn, false);
   });
