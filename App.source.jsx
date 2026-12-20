@@ -1086,7 +1086,7 @@ function IrrCard({irr,setYear,isCash,rate,sellCost,taxed,wide}){
     <p style={{margin:"0 0 12px",fontSize:13,lineHeight:1.55,color:LT.body}}>
       {you.why==="none"?<>You'd never put in a dollar of your own, so there's no rate to work out. You'd come away with {fD(you.got)}.</>
         :<>You'd put in {fD(you.put)}{isCash?"":" along the way"}{p<0?<>, including {fD(-p)} because the sale wouldn't cover what's owed</>:""}, and get back {fD(you.got)}{p<=0?"":you.got-p<1?", all of it from the sale":<>, {fD(p)} of it from the sale</>}. That's {(you.got/you.put).toFixed(2)}× your money.</>}
-      {diff!==null&&Math.abs(diff)>=0.1&&<> The {fRate(rate)}% loan {diff>0?"raises":"lowers"} your return: without one, this ADU earns {fIrr(proj)}.</>}
+      {diff!==null&&Math.abs(diff)>=0.1&&<> The {fRate(rate)}% loan {diff>0?"raises":"lowers"} your return: without one, this ADU earns {fIrr(proj)}.{irr.savesTax&&rate>0?" Interest is tax-deductible, so after tax it costs you less than "+fRate(rate)+"%.":""}</>}
     </p>
     <IrrTable irr={irr} isCash={isCash}/>
     <div style={{fontSize:12,color:LT.muted,marginTop:9,lineHeight:1.5}}>Compound yearly rates from project start, after {sellCost}% selling costs{taxed?" and income tax":"; income tax isn't modeled"}. Capital gains tax isn't included.</div>
@@ -1671,7 +1671,10 @@ function App(){
     const irr=irrOn?(()=>{
       const cashM=loanAmt>0?mk({downPct:100}):base;
       const ys=[...new Set([5,10,15,20,30,irrYear])].sort((a,b)=>a-b);
-      return{years:irrYear,sale:saleAt(base,irrYear),rows:ys.map(y=>({y,you:irrFor(base,y),proj:irrFor(cashM,y)}))};
+      // Does deducting the interest actually cut the tax bill by then? Not if depreciation already wipes it out.
+      const taxBy=M=>{const x=saleAt(M,irrYear);return M.months.slice(0,irrYear*12).reduce((t,m)=>t+m.tax,0)+x.recapture-x.nolBenefit};
+      const savesTax=tx>0&&loanAmt>0&&taxBy(cashM)-taxBy(base)>100;
+      return{years:irrYear,savesTax,sale:saleAt(base,irrYear),rows:ys.map(y=>({y,you:irrFor(base,y),proj:irrFor(cashM,y)}))};
     })():null;
     const evalAt=buildMonths+(loanAmt>0?term:horizon)*12;
     const stress=[

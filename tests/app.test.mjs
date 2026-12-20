@@ -1059,6 +1059,15 @@ describe("internal rate of return", () => {
     assert.match(t, /Return on your money \(IRR\).*Your own cash earns[\d.]+%\/yrSame ADU with no loan[\d.]+%\/yr/);
     assert.match(t, /The 7\.5% loan (raises|lowers) your return/);
   });
+  test("explains that interest is deductible, only when that cuts the tax bill", async () => {
+    const line = /without one, this ADU earns [\d.]+%\/yr\. Interest is tax-deductible, so after tax it costs you less than 7\.5%\./;
+    for (const view of ["", "&view=consumer"]) assert.match((await load("?customRent=2400&incomeTax=24" + view)).text(), line);
+    for (const qs of ["", "&incomeTax=24&cashDown=100", "&incomeTax=24&rate=0"])
+      assert.doesNotMatch((await load("?customRent=2400&view=consumer" + qs)).text(), /Interest is tax-deductible/, qs);
+    const none = (await load("?customRent=1100&incomeTax=24&lossCarry=0&view=consumer")).text();
+    assert.match(none, /loan (raises|lowers) your return/);
+    assert.doesNotMatch(none, /Interest is tax-deductible/, "no taxable rent to deduct it from");
+  });
   test("what goes in and comes out agrees with the sale card", async () => {
     for (const qs of ["?customRent=2600&cashDown=20&incomeTax=32&saleYear=8", "?customRent=3500&cashDown=40&saleYear=15", "?customRent=1500&saleYear=2"]) {
       const t = (await load(qs + "&saleOn=1&view=consumer")).text();
